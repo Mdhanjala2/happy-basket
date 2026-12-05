@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Happy Basket | Stationery, Toys, Gifts &amp; Printouts</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- NEON FLUTTER FLOW ORBS ON BRIGHT WHITE CANVAS -->
+  <div class="neon-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="orb orb-3"></span>
+  </div>
+
+  <!-- 1. GLASSY NAVIGATION BAR -->
+  <header class="glass-header">
+    <div class="logo-area" onclick="secretLogoTap()">
+      <span class="logo-icon">🧺</span>
+      <div>
+        <h1>Happy Basket</h1>
+        <p class="tagline">Stationery • Toys • Gifts • Printouts</p>
+      </div>
+    </div>
+
+    <nav>
+      <a href="#catalog" onclick="goToShop(event)">Shop</a>
+      <button type="button" id="nav-print-btn" class="nav-print-btn" onclick="openPageView('printing')">🖨️ Printouts</button>
+      <button type="button" id="nav-rewards-btn" class="nav-rewards-btn" onclick="openPageView('customer-dashboard')">🎁 My Bills &amp; Points</button>
+      <a href="#visit" onclick="goToVisit(event)">Visit Us</a>
+      <button id="header-add-btn" class="admin-header-btn" onclick="toggleOwnerForm()" style="display:none;">+ Add Item</button>
+      <button id="header-pos-btn" class="admin-bill-btn" onclick="openPageView('admin-pos-page')" style="display:none;">🧾 Counter POS</button>
+      <button id="header-history-btn" class="admin-history-btn" onclick="openPageView('order-history-page')" style="display:none;">📜 Order History</button>
+    </nav>
+
+    <button class="basket-btn" onclick="toggleBasket()">
+      🛒 Basket (<span id="cart-count">0</span>)
+    </button>
+  </header>
+
+  <!-- 2. HIDDEN ADMIN PANEL (Ctrl+Shift+A or 5 Taps on Logo) -->
+  <section id="owner-panel" class="owner-panel" style="display:none;">
+    <div class="owner-box glass-tile">
+      <div class="owner-header">
+        <h2>🔑 Admin Mode: Manage Happy Basket</h2>
+        <button class="logout-btn" onclick="adminLogin()">Lock Admin</button>
+      </div>
+      <p>Add new catalog items, change opening/closing hours, cut counter bills, or verify WhatsApp orders.</p>
+
+      <div class="owner-form">
+        <input type="text" id="prod-name" placeholder="Product Name (e.g., Camel Watercolor Set)">
+        <input type="text" id="prod-desc" placeholder="Short Description (e.g., 12 Shades, Non-Toxic)">
+        <input type="number" id="prod-price" placeholder="Price in ₹ (e.g., 150)">
+        <select id="prod-category">
+          <option value="notebooks">Notebooks &amp; Registers</option>
+          <option value="pens">Pens, Pencils &amp; Markers</option>
+          <option value="art">Art, Craft &amp; School Supplies</option>
+          <option value="toys">Toys &amp; Games</option>
+          <option value="gifts">Gifts &amp; Party Items</option>
+          <option value="office">Office &amp; Desk Essentials</option>
+        </select>
+
+        <label class="file-label">📸 Upload Product Photos (Select 1 or more):</label>
+        <input type="file" id="prod-image" accept="image/*" multiple>
+
+        <button class="add-btn" onclick="saveNewProduct()">Save Product to Shop</button>
+      </div>
+
+      <!-- ADMIN STORE TIMINGS CONTROLLER -->
+      <div class="export-bar" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.7rem; align-items:end;">
+        <div>
+          <label class="file-label">🕒 Opening Time:</label>
+          <input type="time" id="admin-open-time" value="10:00" style="width:100%; padding:0.65rem; border-radius:10px; border:1px solid #cbd5e1;">
+        </div>
+        <div>
+          <label class="file-label">🕙 Closing Time:</label>
+          <input type="time" id="admin-close-time" value="21:30" style="width:100%; padding:0.65rem; border-radius:10px; border:1px solid #cbd5e1;">
+        </div>
+        <div>
+          <label class="file-label">🚦 Store Status:</label>
+          <select id="admin-force-closed" style="width:100%; padding:0.65rem; border-radius:10px; border:1px solid #cbd5e1;">
+            <option value="auto">Auto (By Clock)</option>
+            <option value="closed">Force Closed Now</option>
+          </select>
+        </div>
+        <button type="button" class="add-btn" onclick="saveStoreTimings()">💾 Save Timings</button>
+      </div>
+
+      <div class="export-bar" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.7rem;">
+        <button class="export-btn" onclick="exportCatalog()">💾 Export Catalog (.txt)</button>
+        <button class="admin-bill-btn" style="border-radius:12px; padding:0.75rem;" onclick="openPageView('admin-pos-page')">🧾 Open Counter POS</button>
+        <button class="admin-history-btn" style="border-radius:12px; padding:0.75rem;" onclick="openPageView('order-history-page')">📜 Order History</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. MAIN SHOP VIEW -->
+  <main id="shop-main-view">
+    <section class="hero">
+      <div class="hero-glass glass-tile">
+        <span class="hero-pill">✨ Spend ₹100+ &amp; Earn 20 Happy Points (5 Pts = ₹1)</span>
+        <div id="live-store-status" class="store-status-pill">🟢 Open Daily: 10:00 AM – 9:30 PM</div>
+        <h2>Everything for School, Office &amp; Play</h2>
+        <p>Shop stationery, toys, gifts &amp; instant printouts—earn 20 points per ₹100 on every verified purchase!</p>
+        <div class="hero-actions">
+          <a href="#catalog" class="cta-btn" onclick="goToShop(event)">Browse Store Items</a>
+          <button type="button" class="secondary-neon-btn" onclick="openPageView('printing')">🖨️ Order Printouts</button>
+          <button type="button" class="nav-rewards-btn" style="padding:0.78rem 1.4rem;" onclick="openPageView('customer-dashboard')">🎁 Check My Points &amp; Bills</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. SEARCH & CATEGORY TABS -->
+    <section id="catalog" class="catalog-section">
+      <div class="search-bar-wrap">
+        <input type="text" id="search-input" placeholder="🔍 Search notebooks, pens, toys, gifts..." oninput="searchProducts()">
+      </div>
+
+      <div class="category-tabs">
+        <button class="cat-btn active" onclick="filterProducts('all', this)">All Items</button>
+        <button class="cat-btn" onclick="filterProducts('notebooks', this)">Notebooks</button>
+        <button class="cat-btn" onclick="filterProducts('pens', this)">Pens &amp; Pencils</button>
+        <button class="cat-btn" onclick="filterProducts('art', this)">Art &amp; Craft</button>
+        <button class="cat-btn" onclick="filterProducts('toys', this)">Toys &amp; Games</button>
+        <button class="cat-btn" onclick="filterProducts('gifts', this)">Gifts &amp; Party</button>
+        <button class="cat-btn" onclick="filterProducts('office', this)">Office Supplies</button>
+      </div>
+
+      <div id="product-grid" class="product-grid"></div>
+    </section>
+  </main>
+
+
+  <!-- 5. DEDICATED PRINTOUT PAGE -->
+  <section id="printing" class="print-section" style="display:none;">
+    <div class="print-container glass-tile">
+      <button type="button" class="back-shop-btn" onclick="showOnlyShop()">← Back to Shop</button>
+      <h2>🖨️ Instant Printout &amp; Document Service</h2>
+      <p>Enter your name &amp; 10-digit mobile number to send your print request on WhatsApp.</p>
+
+      <div class="print-form-grid">
+        <div class="form-group">
+          <label>Your Name *</label>
+          <input type="text" id="print-cust-name" placeholder="Enter your full name">
+        </div>
+
+        <div class="form-group">
+          <label>10-Digit Mobile Number *</label>
+          <input type="tel" id="print-cust-phone" maxlength="10" placeholder="e.g., 9811012345">
+        </div>
+
+        <div class="form-group">
+          <label>Order Mode</label>
+          <select id="print-delivery">
+            <option value="Store Pickup">Store Pickup (Indirapuram)</option>
+            <option value="Home Delivery" disabled>Home Delivery (Coming Soon)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>Print Color</label>
+          <select id="print-color">
+            <option value="Black & White">Black &amp; White</option>
+            <option value="Full Color">Full Color</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>Paper Size</label>
+          <select id="print-size">
+            <option value="A4 Standard">A4 Standard</option>
+            <option value="A3 Large">A3 Large</option>
+            <option value="Photo Glossy Paper">Photo Glossy Paper</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>Print Sides</label>
+          <select id="print-sides">
+            <option value="Single Side">Single Side</option>
+            <option value="Back-to-Back (Both Sides)">Back-to-Back (Both Sides)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>Number of Copies</label>
+          <input type="number" id="print-copies" value="1" min="1">
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-top: 1rem;">
+        <label>Select Files to Reference (PDF, JPG, PNG)</label>
+        <input type="file" id="print-files" multiple onchange="updatePrintFileList()">
+        <small id="print-file-summary" class="file-hint">No files selected yet.</small>
+      </div>
+
+      <div class="form-group" style="margin-top: 1rem;">
+        <label>Special Instructions (Optional)</label>
+        <input type="text" id="print-notes" placeholder="e.g., Spiral binding needed, urgent pickup by 6 PM">
+      </div>
+
+      <button type="button" class="whatsapp-order-btn" style="margin-top: 1.5rem;" onclick="sendPrintOrder()">
+        📲 Verify &amp; Send Print Request on WhatsApp
+      </button>
+    </div>
+  </section>
+
+  <!-- 6. SINGLE CUSTOMER DASHBOARD (MY BILLS & LOYALTY POINTS) -->
+  <section id="customer-dashboard" class="print-section" style="display:none;">
+    <div class="history-container glass-tile">
+      <button type="button" class="back-shop-btn" onclick="showOnlyShop()">← Back to Shop</button>
+      <h2>🎁 My Happy Basket Bills &amp; Reward Points</h2>
+      <p>Enter your <strong>10-digit mobile number</strong> and the <strong>4 to 6-digit pickup PIN from a previous order</strong> to securely view your loyalty points (<strong>5 Points = ₹1</strong>) and past bills.</p>
+
+      <div class="pos-lookup-row">
+        <input type="tel" id="cust-dash-phone" maxlength="10" inputmode="numeric" placeholder="10-digit mobile number...">
+        <input type="password" id="cust-dash-pin" maxlength="6" inputmode="numeric" pattern="[0-9]{4,6}" placeholder="Pickup PIN (4 to 6 digits)" autocomplete="off">
+        <button type="button" class="add-btn" style="padding:0.75rem 1.4rem;" onclick="lookupCustomerDashboard()">🔍 View My Dashboard</button>
+      </div>
+
+      <div id="cust-dash-results" style="display:none; margin-top:1.4rem;">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span>Available Points Balance</span>
+            <strong id="cd-avail-points" style="color:#db2777;">0 Pts (₹0)</strong>
+          </div>
+          <div class="stat-card">
+            <span>Total Points Earned</span>
+            <strong id="cd-earned-points">0 Pts</strong>
+          </div>
+          <div class="stat-card">
+            <span>Completed Purchases</span>
+            <strong id="cd-total-bills">0</strong>
+          </div>
+        </div>
+
+        <h3 style="margin: 1.4rem 0 0.7rem;">Your Purchase &amp; Bill History</h3>
+        <div id="cd-bills-list" class="history-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. ADMIN MANUAL COUNTER BILLING POS DESK -->
+  <section id="admin-pos-page" class="print-section" style="display:none;">
+    <div class="history-container glass-tile">
+      <div class="history-top-bar">
+        <button type="button" class="back-shop-btn" style="margin-bottom:0;" onclick="showOnlyShop()">← Back to Shop</button>
+        <span class="hero-pill" style="margin-bottom:0;">🧾 Admin Counter POS Billing</span>
+      </div>
+
+      <h2 style="margin-top:0.8rem;">Cut Manual Counter Bill &amp; Manage Points</h2>
+      <p>Create an official paid receipt for a walk-in customer, redeem their points (5 Pts = ₹1), and award 20 points per ₹100 spent.</p>
+
+      <div class="print-form-grid" style="margin-top:1rem;">
+        <div class="form-group">
+          <label>Customer Full Name *</label>
+          <input type="text" id="pos-cust-name" placeholder="e.g., Riya Sharma">
+        </div>
+        <div class="form-group">
+          <label>Customer 10-Digit Mobile *</label>
+          <input type="tel" id="pos-cust-phone" maxlength="10" placeholder="e.g., 9811012345" oninput="checkPosCustomerPoints()">
+          <small id="pos-points-info" class="file-hint">Enter 10-digit mobile to check available points.</small>
+        </div>
+      </div>
+
+      <div class="pos-add-box">
+        <h4>⚡ Fast Counter Billing (Search Catalog or Quick-Tap)</h4>
+
+        <div class="pos-quick-chips">
+          <button type="button" onclick="quickAddPosChip('B&W Printout (A4)', 2)">+ B&amp;W Print (₹2)</button>
+          <button type="button" onclick="quickAddPosChip('Color Printout (A4)', 10)">+ Color Print (₹10)</button>
+          <button type="button" onclick="quickAddPosChip('Spiral Binding', 30)">+ Spiral Binding (₹30)</button>
+          <button type="button" onclick="quickAddPosChip('Lamination (A4)', 20)">+ Lamination (₹20)</button>
+          <button type="button" onclick="quickAddPosChip('Gift Wrap', 25)">+ Gift Wrap (₹25)</button>
+        </div>
+
+        <div class="pos-item-controls">
+          <input type="text" id="pos-item-name" list="pos-catalog-datalist" placeholder="🔍 Type item name (e.g., pen, notebook)..." oninput="autoFillPosPrice()" onkeydown="handlePosKey(event, 'name')">
+          <datalist id="pos-catalog-datalist"></datalist>
+
+          <input type="number" id="pos-item-price" placeholder="Rate ₹" onkeydown="handlePosKey(event, 'price')">
+          <input type="number" id="pos-item-qty" value="1" min="1" placeholder="Qty" onkeydown="handlePosKey(event, 'qty')">
+          <button type="button" class="add-btn" onclick="addPosItem()">+ Add Line (Enter)</button>
+        </div>
+
+        <div id="pos-items-list" style="margin-top:1rem;"></div>
+
+        <div class="pos-summary-box">
+          <div class="pos-sum-row">
+            <span>Subtotal:</span>
+            <strong id="pos-subtotal">₹0</strong>
+          </div>
+          <div class="pos-sum-row">
+            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+              <input type="checkbox" id="pos-redeem-toggle" onchange="renderPosItems()">
+              <span>Redeem Available Points (<span id="pos-redeemable-pts">0</span> Pts = ₹<span id="pos-redeemable-val">0</span> off)</span>
+            </label>
+            <strong id="pos-discount-val" style="color:#db2777;">- ₹0</strong>
+          </div>
+          <div class="pos-sum-row" style="font-size:1.2rem; border-top:1.5px dashed #94a3b8; padding-top:0.6rem;">
+            <span>Final Net Payable:</span>
+            <strong id="pos-net-total" style="color:#0284c7;">₹0</strong>
+          </div>
+          <div class="pos-sum-row" style="font-size:0.88rem; color:#15803d;">
+            <span>New Points Customer Will Earn:</span>
+            <strong id="pos-points-earned">0 Pts (₹100+ required for 20 Pts)</strong>
+          </div>
+        </div>
+
+        <button type="button" class="whatsapp-order-btn" style="margin-top:1rem;" onclick="generateManualPosBill()">
+          ✅ Cut Official Paid Bill &amp; Print Receipt
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. PERMANENT ADMIN ORDER HISTORY PAGE -->
+  <section id="order-history-page" class="print-section" style="display:none;">
+    <div class="history-container glass-tile">
+      <div class="history-top-bar">
+        <button type="button" class="back-shop-btn" style="margin-bottom:0;" onclick="showOnlyShop()">← Back to Shop</button>
+        <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+          <button type="button" class="add-btn" style="padding:0.55rem 1rem;" onclick="exportOrdersCSV()">📥 Download CSV / Excel</button>
+          <button type="button" class="logout-btn" style="padding:0.55rem 1rem;" onclick="clearOrderHistory()">🗑️ Clear History</button>
+        </div>
+      </div>
+
+      <h2 style="margin-top:1rem;">📜 Verified &amp; Pending Store Order History</h2>
+      <p>Verify WhatsApp pickup orders to mark them Paid and automatically credit 20 Happy Points per ₹100 spent.</p>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span>Verified Paid Orders</span>
+          <strong id="stat-verified-orders">0</strong>
+        </div>
+        <div class="stat-card">
+          <span>Confirmed Revenue</span>
+          <strong id="stat-total-revenue">₹0</strong>
+        </div>
+        <div class="stat-card">
+          <span>Pending Verification</span>
+          <strong id="stat-pending-orders" style="color:#f59e0b;">0</strong>
+
+
+        </div>
+      </div>
+
+      <div class="search-bar-wrap" style="margin: 1.2rem 0;">
+        <input type="text" id="history-search" placeholder="🔍 Search by Bill No, PIN, Phone Number, or Customer Name..." oninput="renderOrderHistory()">
+      </div>
+
+      <div id="order-history-list" class="history-list"></div>
+    </div>
+  </section>
+
+  <!-- 9. PRODUCT DETAILS & REVIEWS MODAL -->
+  <div id="product-modal" class="modal-overlay" style="display:none;" onclick="closeProductModal(event, false)">
+    <div class="modal-box glass-tile">
+      <button class="modal-close" onclick="closeProductModal(event, true)">&times;</button>
+
+      <div class="modal-top">
+        <div class="modal-gallery">
+          <img id="modal-main-img" src="" alt="Product Photo">
+          <div id="modal-no-img" class="modal-no-img" style="display:none;">No Photo Available</div>
+          <div id="modal-img-controls" class="modal-img-controls" style="display:none;">
+            <button type="button" onclick="changeModalImage(-1)">‹ Prev</button>
+            <span id="modal-img-counter">1 / 1</span>
+            <button type="button" onclick="changeModalImage(1)">Next ›</button>
+          </div>
+        </div>
+
+        <div class="modal-info">
+          <span id="modal-cat-tag" class="modal-cat-tag">Category</span>
+          <h2 id="modal-prod-title">Product Name</h2>
+          <p id="modal-rating-summary" class="modal-rating-summary">⭐ 5.0</p>
+          <p id="modal-prod-price" class="modal-prod-price">₹0</p>
+          <p id="modal-prod-desc" class="modal-prod-desc">Description</p>
+
+          <div class="modal-qty-row">
+            <span>Quantity:</span>
+            <div class="qty-controls">
+              <button type="button" onclick="changeModalQty(-1)">-</button>
+              <span id="modal-qty-val">1</span>
+              <button type="button" onclick="changeModalQty(1)">+</button>
+            </div>
+          </div>
+
+          <div class="modal-action-btns">
+            <button type="button" id="modal-add-cart-btn" class="add-btn" onclick="addFromModal()">🛒 Add to Basket to Order</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-reviews-section">
+        <h3>Customer Reviews</h3>
+        <div id="modal-reviews-list" class="modal-reviews-list"></div>
+
+        <div class="add-review-box">
+          <h4>Write a Review</h4>
+          <div class="review-inputs">
+            <input type="text" id="rev-name" placeholder="Your Name">
+            <select id="rev-rating">
+              <option value="5">⭐⭐⭐⭐⭐ (5/5)</option>
+              <option value="4">⭐⭐⭐⭐ (4/5)</option>
+              <option value="3">⭐⭐⭐ (3/5)</option>
+              <option value="2">⭐⭐ (2/5)</option>
+              <option value="1">⭐ (1/5)</option>
+            </select>
+          </div>
+          <textarea id="rev-comment" rows="2" placeholder="Share your experience with this item..."></textarea>
+          <button type="button" class="submit-rev-btn" onclick="submitProductReview()">Post Review</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10. BILL RECEIPT / PROFORMA ESTIMATE MODAL -->
+  <div id="receipt-modal" class="modal-overlay" style="display:none;" onclick="closeReceiptModal(event, false)">
+    <div class="receipt-box">
+      <button class="modal-close no-print" onclick="closeReceiptModal(event, true)">&times;</button>
+      <div id="printable-receipt" class="receipt-paper">
+        <div class="receipt-head">
+          <h2>🧺 HAPPY BASKET</h2>
+          <p>Stationery, Toys, Gifts &amp; Printouts</p>
+          <p>Nyay Khand I, Indirapuram, Ghaziabad (U.P.)</p>
+          <p>Phone / WhatsApp: +91 88008 96928</p>
+          <div id="rec-status-banner" class="rec-status-banner">ESTIMATE SLIP (UNPAID)</div>
+        </div>
+
+        <div class="receipt-meta">
+          <div><strong>Ref / Bill:</strong> <span id="rec-bill-no">#ESTIMATE</span></div>
+          <div><strong>Date:</strong> <span id="rec-date"></span></div>
+          <div><strong>Customer:</strong> <span id="rec-cust-name">Guest</span></div>
+          <div><strong>Mobile:</strong> <span id="rec-cust-phone">-</span></div>
+        </div>
+
+        <table class="receipt-table">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>Qty</th>
+              <th>Rate</th>
+              <th>Amount</th>
+            </tr>
+          </thead>
+          <tbody id="rec-items-body"></tbody>
+        </table>
+
+        <div id="rec-points-summary" class="rec-points-box" style="display:none;"></div>
+
+        <div class="receipt-total-row">
+          <span>TOTAL PAID</span>
+          <strong id="rec-grand-total">₹0</strong>
+        </div>
+
+        <p class="receipt-foot" id="rec-foot-note">Valid only after WhatsApp confirmation &amp; counter payment.</p>
+      </div>
+
+      <div class="receipt-actions no-print">
+        <button type="button" class="add-btn" onclick="window.print()">🖨️ Print / Save PDF</button>
+        <button type="button" class="secondary-neon-btn" onclick="closeReceiptModal(event, true)">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 11. SLIDE-OUT BASKET DRAWER -->
+  <div id="cart-overlay" class="cart-overlay" onclick="toggleBasket()"></div>
+  <aside id="cart-drawer" class="cart-drawer">
+    <div class="cart-header">
+      <h2>🧺 Your Happy Basket</h2>
+      <button class="close-cart" onclick="toggleBasket()">&times;</button>
+    </div>
+
+    <div id="cart-items" class="cart-items"></div>
+
+    <div class="cart-footer">
+      <div class="total-row">
+        <span>Total Payable:</span>
+        <strong id="cart-total-price">₹0</strong>
+      </div>
+
+      <input type="text" id="cust-name" placeholder="Your Full Name *" oninput="updateWhatsAppLink()">
+      <input type="tel" id="cust-phone" maxlength="10" placeholder="10-Digit Mobile Number *" oninput="updateWhatsAppLink()">
+
+      <div class="order-type-box">
+        <label class="active-option">
+          <input type="radio" name="order-type" value="Store Pickup" checked onchange="toggleAddressField()">
+          <span>🏪 Store Pickup (Spend ₹100+ for 20 Pts)</span>
+        </label>
+        <label class="coming-soon-option" title="Home Delivery is launching soon!">
+          <input type="radio" name="order-type" value="Home Delivery" disabled>
+          <span>🚚 Home Delivery <em class="soon-badge">Coming Soon</em></span>
+        </label>
+      </div>
+
+      <a id="whatsapp-link" href="#" class="whatsapp-order-btn" onclick="return validateOrder()">
+        📲 Send Pickup Order on WhatsApp
+      </a>
+      <button type="button" class="receipt-btn" onclick="openEstimateSlip()">
+        📄 Preview Unpaid Estimate Slip
+      </button>
+    </div>
+  </aside>
+
+  <!-- 12. FOOTER & STORE LOCATION -->
+  <footer id="visit" class="glass-footer">
+    <div class="footer-tile glass-tile">
+      <p>📍 Store Address: Nyay Khand I, Indirapuram, Ghaziabad, Uttar Pradesh</p>
+      <p id="footer-store-hours">🕒 Open Daily: 10:00 AM – 9:30 PM</p>
+      <p>📞 Phone / WhatsApp Orders: +91 88008 96928</p>
+      <p style="margin-top: 0.85rem;">
+        <button type="button" onclick="openShopMap()" class="map-link" style="border: none; cursor: pointer;">🗺️ Open Happy Basket in Google Maps</button>
+      </p>
+      <p class="copyright">&copy; 2026 Happy Basket Stationery. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <!-- 13. FLOATING WHATSAPP HELP BUTTON -->
+  <a href="https://wa.me/918800896928?text=Hello%20Happy%20Basket!%20%F0%9F%A7%BA%20I%20have%20a%20question%20about%20an%20item." class="floating-wa" title="Chat on WhatsApp">
+    💬 Ask on WhatsApp
+  </a>
+
+  <script>
+    function openShopMap() {
+      const mapPath = "/maps/search/?api=1&query=Happy+Basket+Nyay+Khand+1+Indirapuram+Ghaziabad";
+      window.open("https://www.google.com" + mapPath, "_blank", "noopener");
+    }
+
+    function goToShop(e) {
+      if (e) e.preventDefault();
+      if (typeof showOnlyShop === 'function') showOnlyShop();
+      const catalogEl = document.getElementById('catalog');
+      if (catalogEl) catalogEl.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function goToVisit(e) {
+      if (e) e.preventDefault();
+      if (typeof showOnlyShop === 'function') showOnlyShop();
+      const visitEl = document.getElementById('visit');
+      if (visitEl) visitEl.scrollIntoView({ behavior: 'smooth' });
+    }
+  </script>
+  <script src="script.js"></script>
+</body>
+</html>

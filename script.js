@@ -1,0 +1,1611 @@
+const SHOP_WHATSAPP = "918800896928";
+const GOOGLE_SHEET_URL = "https://script.google.com/macros/s/AKfycbwubXq4ER5hsiZW3WiE7BgI6OkHM0zC3ehGOsxCFHXjWyc2OBnnA6uuQbB80bfQjp12gg/exec";
+const MIN_BILL_FOR_POINTS = 100;   // Minimum ₹100 spend to earn points
+const POINTS_PER_100_RUPEES = 20;  // Earn 20 points for every ₹100 spent
+const POINTS_PER_RUPEE = 5;        // 5 points = ₹1 discount (redeem in whole rupees)
+
+const DEFAULT_CATALOG = [
+  {
+    id: 1,
+    name: 'Spiral A4 Ruled Notebook',
+    desc: '200 Pages, Single Line, Thick Smooth Paper with Hardcover',
+    price: 120,
+    category: 'notebooks',
+    images: [],
+    outOfStock: false,
+    reviews: [
+      { name: 'Riya Sharma', rating: 5, comment: 'Paper quality is super smooth and ink does not bleed!' }
+    ]
+  },
+  {
+    id: 2,
+    name: 'Smooth Flow Gel Pens',
+    desc: 'Pack of 5, Waterproof Blue Ink, 0.5mm Fine Tip',
+    price: 75,
+    category: 'pens',
+    images: [],
+    outOfStock: false,
+    reviews: [
+      { name: 'Aarav Verma', rating: 5, comment: 'Best pens for school exams, very comfortable grip.' }
+    ]
+  }
+];
+
+let isAdmin = false;
+let sessionAdminKey = "";
+let currentCategory = 'all';
+let products = JSON.parse(localStorage.getItem('happyBasketProducts')) || DEFAULT_CATALOG;
+let orderHistory = JSON.parse(localStorage.getItem('happyBasketOrders')) || [];
+let customerPointsMap = JSON.parse(localStorage.getItem('happyBasketPoints')) || {};
+let storeSettings = JSON.parse(localStorage.getItem('happyBasketSettings')) || {
+  openTime: '10:00',
+  closeTime: '21:30',
+  forceClosed: 'auto'
+};
+
+let cart = [];
+let posItems = [];
+let activeModalProductId = null;
+let currentModalImages = [];
+let currentModalIndex = 0;
+let modalQty = 1;
+let hoverTimers = {};
+let logoTapCount = 0;
+let logoTapTimer = null;
+let pendingDeleteBillNos = JSON.parse(localStorage.getItem('happyBasketPendingDeletes')) || [];
+let lastSyncAt = 0;
+let lastSyncWasAdmin = false;
+const SYNC_MIN_INTERVAL_MS = 8000;   // avoid re-downloading the catalogue on every page switch
+let productSaveSeq = 0;              // ignores out-of-date save responses
+let productSavesPending = 0;         // no catalogue overwrite while a save is in flight
+let productsDirty = false;           // a local edit failed to reach the cloud and must be retried
+const UNSENT_ORDERS_KEY = 'happyBasketUnsentOrders';
+let unsentOrders = JSON.parse(localStorage.getItem(UNSENT_ORDERS_KEY)) || [];
+let flushingOrders = false;
+
+function showToast(message) {
+  let el = document.getElementById('hb-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'hb-toast';
+    el.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:0.7rem 1.1rem;border-radius:12px;z-index:400;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);transition:opacity .3s;opacity:0;pointer-events:none;';
+    document.body.appendChild(el);
+  }
+  el.innerText = message;
+  el.style.opacity = '1';
+  clearTimeout(el._hideTimer);
+  el._hideTimer = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+function csvCell(value) {
+  let text = value == null ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; // stops spreadsheet formula injection
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+function secureRandomDigits(length) {
+  const values = new Uint32Array(length);
+  crypto.getRandomValues(values);
+  return Array.from(values, v => String(v % 10)).join('');
+}
+
+function secureRandomToken(length) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const values = new Uint32Array(length);
+  crypto.getRandomValues(values);
+  return Array.from(values, v => chars[v % chars.length]).join('');
+}
+
+function addPendingDelete(billNos) {
+  pendingDeleteBillNos = Array.from(new Set(pendingDeleteBillNos.concat(billNos)));
+  localStorage.setItem('happyBasketPendingDeletes', JSON.stringify(pendingDeleteBillNos));
+}
+
+function addToCartById(productId) {
+  const product = products.find(p => p.id === productId);
+  if (!product || product.outOfStock) return;
+  addToCart(product.name, product.price, 1);
+}
+
+async function syncFromGoogleSheets(onComplete, options = {}) {
+  if (!GOOGLE_SHEET_URL) return;
+  const adminNow = Boolean(isAdmin && sessionAdminKey);
+  const now = Date.now();
+  if (!options.force && adminNow === lastSyncWasAdmin && now - lastSyncAt < SYNC_MIN_INTERVAL_MS) {
+    if (typeof onComplete === 'function') onComplete();
+    return;
+  }
+  lastSyncAt = now;
+  lastSyncWasAdmin = adminNow;
+
+  try {
+    // Public catalogue and admin records download at the same time instead of one after the other.
+    const publicReq = fetch(GOOGLE_SHEET_URL + '?t=' + now).then(r => r.json());
+    const adminReq = adminNow
+      ? fetch(GOOGLE_SHEET_URL, {
+          method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'getAdminData', adminKey: sessionAdminKey })
+        }).then(r => r.json()).catch(() => null)
+      : Promise.resolve(null);
+    const [data, adminData] = await Promise.all([publicReq, adminReq]);
+
+    if (data && data.status === 'ok') {
+      if (Array.isArray(data.products) && data.productsInitialized === true) {
+        if (productsDirty && adminNow) {
+          await persistProductsToGoogleSheets({ silent: true });       // push the unsaved local edit first
+        } else if (productSavesPending === 0 && !productsDirty) {
+          products = data.products;
+          localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+          renderProducts(currentCategory);
+          if (document.getElementById('admin-pos-page')?.style.display === 'block') populatePosCatalogDropdown();
+        }
+      } else if (Array.isArray(data.products) && data.productsInitialized !== true && adminNow && products.length > 0) {
+        await persistProductsToGoogleSheets({ silent: true });
+      }
+
+      if (data.settings && typeof data.settings === 'object') {
+        const validOpen = /^\d{2}:\d{2}$/.test(String(data.settings.openTime || '')) ? data.settings.openTime : '10:00';
+        const validClose = /^\d{2}:\d{2}$/.test(String(data.settings.closeTime || '')) ? data.settings.closeTime : '21:30';
+        storeSettings = { openTime: validOpen, closeTime: validClose, forceClosed: data.settings.forceClosed || 'auto' };
+        localStorage.setItem('happyBasketSettings', JSON.stringify(storeSettings));
+        applyStoreTimings();
+      }
+    }
+
+    // Only an authenticated admin can download the full order and points records.
+    if (adminNow && adminData && adminData.status === 'ok') {
+      let needsLegacyMigration = false;
+      if (Array.isArray(adminData.orders)) {
+        const pendingSet = new Set(pendingDeleteBillNos);
+        const cloudMap = new Map(adminData.orders.map(o => [o.billNo, o]));
+        const localOnly = orderHistory.filter(o => !cloudMap.has(o.billNo));
+        orderHistory = [...localOnly, ...adminData.orders.filter(o => !pendingSet.has(o.billNo))];
+        localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+        if (localOnly.length) needsLegacyMigration = true;
+      }
+      if (adminData.points && typeof adminData.points === 'object') {
+        const cloudPoints = adminData.points;
+        if (Object.keys(customerPointsMap).some(phone => !Object.prototype.hasOwnProperty.call(cloudPoints, phone))) needsLegacyMigration = true;
+        customerPointsMap = { ...customerPointsMap, ...cloudPoints };
+        localStorage.setItem('happyBasketPoints', JSON.stringify(customerPointsMap));
+      }
+      if (needsLegacyMigration) syncAdminStateToGoogleSheets();
+      if (document.getElementById('order-history-page')?.style.display === 'block') renderOrderHistory();
+      if (document.getElementById('admin-pos-page')?.style.display === 'block') checkPosCustomerPoints();
+    }
+
+    flushUnsentOrders();
+    if (typeof onComplete === 'function') onComplete();
+  } catch (err) {
+    lastSyncAt = 0; // allow an immediate retry next time
+    console.warn('Offline or Google Sheet sync delayed:', err);
+  }
+}
+
+async function persistProductsToGoogleSheets(options = {}) {
+  if (!GOOGLE_SHEET_URL || !isAdmin || !sessionAdminKey) {
+    if (!options.silent) alert('Please log in as admin before syncing products.');
+    return false;
+  }
+  const seq = ++productSaveSeq;
+  productSavesPending++;
+  try {
+    const payload = {
+      action: 'saveProducts', adminKey: sessionAdminKey,
+      products: products.map(p => ({
+        id: p.id, name: p.name, desc: p.desc, price: Number(p.price), category: p.category,
+        images: getProductImages(p), outOfStock: Boolean(p.outOfStock),
+        reviews: Array.isArray(p.reviews) ? p.reviews : []
+      }))
+    };
+    // One request: the server replies with the saved catalogue (including new photo links).
+    const res = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!data || data.status !== 'saved' || !Array.isArray(data.products)) {
+      throw new Error((data && data.message) || 'The cloud did not confirm the save.');
+    }
+    productsDirty = false;
+    if (seq === productSaveSeq) {
+      products = data.products;
+      localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+      renderProducts(currentCategory);
+      if (document.getElementById('admin-pos-page')?.style.display === 'block') populatePosCatalogDropdown();
+    }
+    if (!options.silent) showToast('✅ Saved to the cloud');
+    return true;
+  } catch (err) {
+    productsDirty = true;   // keep the local edit and retry on the next sync or save
+    console.error('Product cloud sync failed:', err);
+    if (!options.silent) alert('Could not save to the cloud (' + err.message + '). Your change is kept on this device and will be retried. Check your connection.');
+    return false;
+  } finally {
+    productSavesPending--;
+  }
+}
+
+// Customer orders are sent with keepalive (survives the jump to WhatsApp) and kept in a queue
+// until the sheet confirms them, so an order is never lost to a failed request.
+function pushNewCustomerOrderToSheet(orderObj) {
+  if (!GOOGLE_SHEET_URL) return;
+  unsentOrders.push(orderObj);
+  localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
+  flushUnsentOrders();
+}
+
+async function flushUnsentOrders() {
+  if (!GOOGLE_SHEET_URL || flushingOrders || unsentOrders.length === 0) return;
+  flushingOrders = true;
+  try {
+    for (const order of unsentOrders.slice()) {
+      let data;
+      try {
+        const res = await fetch(GOOGLE_SHEET_URL, {
+          method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'newOrder', order: order })
+        });
+        data = await res.json();
+      } catch (err) {
+        break; // no connection: keep the queue and try again later
+      }
+      if (data && data.retry) break; // server busy: try again later
+      // Saved, already saved (duplicate), or rejected as invalid: none of these will change on retry.
+      unsentOrders = unsentOrders.filter(o => o.billNo !== order.billNo);
+      localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
+    }
+  } finally {
+    flushingOrders = false;
+  }
+}
+
+async function syncAdminStateToGoogleSheets() {
+  if (!GOOGLE_SHEET_URL || !isAdmin || !sessionAdminKey) return;
+  const sentDeletes = pendingDeleteBillNos.slice();
+  try {
+    const response = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'saveAdminData', adminKey: sessionAdminKey,
+        orders: orderHistory, points: customerPointsMap, settings: storeSettings,
+        deletedBillNos: sentDeletes
+      })
+    });
+    const result = await response.json();
+    if (!result || result.status !== 'saved') throw new Error('Admin data was not saved.');
+    pendingDeleteBillNos = pendingDeleteBillNos.filter(b => !sentDeletes.includes(b));
+    localStorage.setItem('happyBasketPendingDeletes', JSON.stringify(pendingDeleteBillNos));
+  } catch (err) {
+    console.warn('Could not push admin state to Google Sheet:', err);
+  }
+}
+
+function secretLogoTap() {
+  logoTapCount++;
+  clearTimeout(logoTapTimer);
+  logoTapTimer = setTimeout(() => { logoTapCount = 0; }, 1500);
+  if (logoTapCount >= 5) {
+    logoTapCount = 0;
+    adminLogin();
+  }
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    adminLogin();
+  }
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p') {
+    e.preventDefault();
+    openPageView('printing');
+  }
+});
+
+function showOnlyShop() {
+  document.getElementById('shop-main-view').style.display = 'block';
+  document.getElementById('printing').style.display = 'none';
+  document.getElementById('customer-dashboard').style.display = 'none';
+  document.getElementById('admin-pos-page').style.display = 'none';
+  document.getElementById('order-history-page').style.display = 'none';
+  document.getElementById('nav-print-btn')?.classList.remove('active-page');
+  document.getElementById('nav-rewards-btn')?.classList.remove('active-page');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openPageView(pageId) {
+  if ((pageId === 'admin-pos-page' || pageId === 'order-history-page') && !isAdmin) return;
+
+  if (isAdmin && (pageId === 'admin-pos-page' || pageId === 'order-history-page')) {
+    document.getElementById('owner-panel').style.display = 'none';
+  }
+
+  document.getElementById('shop-main-view').style.display = 'none';
+  document.getElementById('printing').style.display = 'none';
+  document.getElementById('customer-dashboard').style.display = 'none';
+  document.getElementById('admin-pos-page').style.display = 'none';
+  document.getElementById('order-history-page').style.display = 'none';
+
+  document.getElementById('nav-print-btn')?.classList.remove('active-page');
+  document.getElementById('nav-rewards-btn')?.classList.remove('active-page');
+
+  const target = document.getElementById(pageId);
+  if (target) {
+    target.style.display = 'block';
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  if (pageId === 'printing') document.getElementById('nav-print-btn')?.classList.add('active-page');
+  if (pageId === 'customer-dashboard') {
+    document.getElementById('nav-rewards-btn')?.classList.add('active-page');
+    syncFromGoogleSheets();
+  }
+  if (pageId === 'order-history-page') {
+    renderOrderHistory();
+    syncFromGoogleSheets();
+  }
+  if (pageId === 'admin-pos-page') {
+    populatePosCatalogDropdown();
+    syncFromGoogleSheets();
+  }
+}
+
+async function adminLogin() {
+  if (isAdmin) {
+    isAdmin = false;
+    sessionAdminKey = "";
+    sessionStorage.removeItem('hbAdminKey');
+    document.getElementById('owner-panel').style.display = 'none';
+    document.getElementById('header-add-btn').style.display = 'none';
+    document.getElementById('header-pos-btn').style.display = 'none';
+    document.getElementById('header-history-btn').style.display = 'none';
+    showOnlyShop();
+    alert('Logged out of Admin Mode.');
+    renderProducts(currentCategory);
+    return;
+  }
+
+  const savedKey = sessionStorage.getItem('hbAdminKey');
+  const entered = savedKey || prompt("Enter Happy Basket Admin Password:");
+  if (!entered) return;
+
+  try {
+    const res = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'verifyAdmin', adminKey: entered })
+    });
+    const result = await res.json();
+    if (result && result.status === 'authorized') {
+      isAdmin = true;
+      sessionAdminKey = entered;
+      sessionStorage.setItem('hbAdminKey', entered);
+      document.getElementById('owner-panel').style.display = 'block';
+      document.getElementById('header-add-btn').style.display = 'inline-block';
+      document.getElementById('header-pos-btn').style.display = 'inline-block';
+      document.getElementById('header-history-btn').style.display = 'inline-block';
+      applyStoreTimings();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      renderProducts(currentCategory);
+      syncFromGoogleSheets();
+    } else {
+      sessionStorage.removeItem('hbAdminKey');
+      alert("Incorrect admin password.");
+    }
+  } catch (err) {
+    alert("Could not verify admin password. Check your internet connection.");
+  }
+}
+
+function toggleOwnerForm() {
+  const panel = document.getElementById('owner-panel');
+  const isHidden = panel.style.display === 'none';
+  panel.style.display = isHidden ? 'block' : 'none';
+  if (isHidden) window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function saveNewProduct() {
+  if (!isAdmin) return;
+  const name = document.getElementById('prod-name').value.trim();
+  const desc = document.getElementById('prod-desc').value.trim();
+  const price = document.getElementById('prod-price').value.trim();
+  const category = document.getElementById('prod-category').value;
+  const imageInput = document.getElementById('prod-image');
+
+  if (!name || !price) {
+    alert('Please enter both a product name and price.');
+    return;
+  }
+
+  const files = Array.from(imageInput.files);
+  if (files.length > 0) {
+    Promise.all(files.map(file => compressImage(file))).then(imagesArray => {
+      addProductToStore(name, desc, price, category, imagesArray);
+    });
+  } else {
+    addProductToStore(name, desc, price, category, []);
+  }
+}
+
+function compressImage(file) {
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const img = new Image();
+      img.onload = function() {
+        const canvas = document.createElement('canvas');
+        const maxWidth = 600;
+        const scale = Math.min(1, maxWidth / img.width);
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.75));
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function addProductToStore(name, desc, price, category, imagesArray) {
+  products.unshift({
+    id: Date.now(),
+    name: name,
+    desc: desc,
+    price: Number(price),
+    category: category,
+    images: imagesArray,
+    outOfStock: false,
+    reviews: []
+  });
+
+  localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+  persistProductsToGoogleSheets({ silent: false });
+  document.getElementById('prod-name').value = '';
+  document.getElementById('prod-desc').value = '';
+  document.getElementById('prod-price').value = '';
+  document.getElementById('prod-image').value = '';
+  alert('Product added to Happy Basket!');
+  renderProducts(currentCategory);
+}
+
+
+function formatTime12Hour(time24) {
+  if (!time24 || !time24.includes(':')) return time24;
+  let [h, m] = time24.split(':').map(Number);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return h + ':' + String(m).padStart(2, '0') + ' ' + ampm;
+}
+
+function saveStoreTimings() {
+  if (!isAdmin) return;
+  const openVal = document.getElementById('admin-open-time').value || '10:00';
+  const closeVal = document.getElementById('admin-close-time').value || '21:30';
+  const forceVal = document.getElementById('admin-force-closed').value || 'auto';
+
+  storeSettings = { openTime: openVal, closeTime: closeVal, forceClosed: forceVal };
+  localStorage.setItem('happyBasketSettings', JSON.stringify(storeSettings));
+  applyStoreTimings();
+  syncAdminStateToGoogleSheets();
+  alert('Store timings updated & synced to cloud!');
+}
+
+function applyStoreTimings() {
+  const safeOpen = /^\d{2}:\d{2}$/.test(String(storeSettings.openTime || '')) ? storeSettings.openTime : '10:00';
+  const safeClose = /^\d{2}:\d{2}$/.test(String(storeSettings.closeTime || '')) ? storeSettings.closeTime : '21:30';
+
+  const openInput = document.getElementById('admin-open-time');
+  const closeInput = document.getElementById('admin-close-time');
+  const forceSelect = document.getElementById('admin-force-closed');
+  if (openInput) openInput.value = safeOpen;
+  if (closeInput) closeInput.value = safeClose;
+  if (forceSelect) forceSelect.value = storeSettings.forceClosed || 'auto';
+
+  const openText = formatTime12Hour(safeOpen);
+  const closeText = formatTime12Hour(safeClose);
+
+  const footerEl = document.getElementById('footer-store-hours');
+  if (footerEl) footerEl.innerText = '🕒 Open Daily: ' + openText + ' – ' + closeText;
+
+  const statusEl = document.getElementById('live-store-status');
+  if (!statusEl) return;
+
+  const now = new Date();
+  const currentMins = now.getHours() * 60 + now.getMinutes();
+  const [oh, om] = safeOpen.split(':').map(Number);
+  const [ch, cm] = safeClose.split(':').map(Number);
+  const openMins = oh * 60 + om;
+  const closeMins = ch * 60 + cm;
+
+  const isWithinHours = currentMins >= openMins && currentMins < closeMins;
+  const isOpen = storeSettings.forceClosed !== 'closed' && isWithinHours;
+
+  if (isOpen) {
+    statusEl.classList.remove('closed');
+    statusEl.innerText = '🟢 OPEN NOW • Closes at ' + closeText;
+  } else {
+    statusEl.classList.add('closed');
+    statusEl.innerText = storeSettings.forceClosed === 'closed'
+      ? '🔴 TEMPORARILY CLOSED • Opens at ' + openText
+      : '🔴 CLOSED NOW • Opens at ' + openText;
+  }
+}
+
+function editProductPrice(id) {
+  if (!isAdmin) return;
+  const item = products.find(p => p.id === id);
+  if (!item) return;
+  const newPrice = prompt('Enter new price in ₹ for "' + item.name + '":', item.price);
+  if (newPrice !== null && !isNaN(newPrice) && Number(newPrice) > 0) {
+    item.price = Number(newPrice);
+    localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+    renderProducts(currentCategory);
+    persistProductsToGoogleSheets({ silent: false });
+  }
+}
+
+function toggleStock(id) {
+  if (!isAdmin) return;
+  const item = products.find(p => p.id === id);
+  if (item) {
+    item.outOfStock = !item.outOfStock;
+    localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+    renderProducts(currentCategory);
+    persistProductsToGoogleSheets({ silent: false });
+  }
+}
+
+function deleteProduct(id) {
+  if (!isAdmin) return;
+  if (confirm("Remove this item from your shop?")) {
+    products = products.filter(p => p.id !== id);
+    localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+    renderProducts(currentCategory);
+    persistProductsToGoogleSheets({ silent: false });
+  }
+}
+
+async function resetAllPoints() {
+  if (!isAdmin || !sessionAdminKey) return;
+  if (!confirm('Reset EVERY customer points balance to zero? Order history is kept. This cannot be undone.')) return;
+  try {
+    const res = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'resetPoints', adminKey: sessionAdminKey })
+    });
+    const data = await res.json();
+    if (!data || data.status !== 'saved') { alert('Reset failed. Please try again.'); return; }
+  } catch (err) {
+    alert('Could not reach the server. Check your connection and try again.');
+    return;
+  }
+  customerPointsMap = {};
+  localStorage.setItem('happyBasketPoints', JSON.stringify(customerPointsMap));
+  if (document.getElementById('admin-pos-page')?.style.display === 'block') checkPosCustomerPoints();
+  showToast('All customer points have been reset.');
+}
+
+// Shows a WhatsApp reminder button for any order with a valid mobile number.
+function pickupReminderButton(order) {
+  if (order.verified || !isValidIndianMobile(order.phone)) return '';
+  const safeBill = String(order.billNo || '').replace(/[^A-Za-z0-9#-]/g, '');
+  return '<button type="button" class="receipt-btn" style="padding:0.35rem 0.7rem; font-size:0.8rem; margin-top:5px; margin-left:4px;" onclick="sendPickupReminder(\'' + safeBill + '\')">📲 ' + (order.verified ? 'Pickup Reminder' : 'Pay & Pickup Reminder') + '</button>';
+}
+
+function sendPickupReminder(billNo) {
+  if (!isAdmin) return;
+  const order = orderHistory.find(o => o.billNo === billNo);
+  if (!order || !isValidIndianMobile(order.phone)) {
+    alert('This order has no valid mobile number.');
+    return;
+  }
+  const items = (order.items || []).map(i => i.name + ' (' + i.qty + 'x)').join(', ');
+  let msg;
+  if (order.verified) {
+    msg = 'Hello ' + order.customer + ' 🧺\n' +
+      'Your Happy Basket order *' + order.billNo + '* is ready for pickup at Nyay Khand I, Indirapuram.\n' +
+      'Items: ' + items + '\n' +
+      'Total paid: ₹' + order.total + '\n\n' +
+      'Please show your order reference at the counter. Thank you!';
+  } else {
+    msg = 'Hello ' + order.customer + ' 🧺\n' +
+      'Your Happy Basket order *' + order.billNo + '* is waiting for you at Nyay Khand I, Indirapuram.\n' +
+      'Items: ' + items + '\n' +
+      'Amount to pay: ₹' + order.total + '\n\n' +
+      'Please pick up your order and complete the payment at the counter. Thank you!';
+  }
+  window.open('https://wa.me/91' + order.phone + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+}
+
+function exportCatalog() {
+  if (!isAdmin) return;
+  const fullCode = "const DEFAULT_CATALOG = " + JSON.stringify(products, null, 2) + ";\n\n// Replace DEFAULT_CATALOG at the top of script.js before hosting online.";
+  const blob = new Blob([fullCode], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'updated-catalog.txt';
+  a.click();
+  alert('updated-catalog.txt downloaded!');
+}
+
+function getProductImages(item) {
+  if (Array.isArray(item.images) && item.images.length > 0) return item.images;
+  if (item.image) return [item.image];
+  return [];
+}
+
+function getRatingInfo(item) {
+  const revs = Array.isArray(item.reviews) ? item.reviews : [];
+  if (revs.length === 0) return { avg: 'New', count: 0 };
+  const sum = revs.reduce((acc, r) => acc + Number(r.rating), 0);
+  return { avg: (sum / revs.length).toFixed(1), count: revs.length };
+}
+
+function startHoverPreview(productId) {
+  const product = products.find(p => p.id === productId);
+  if (!product) return;
+  const imgs = getProductImages(product);
+  if (imgs.length <= 1) return;
+
+  let index = 0;
+  stopHoverPreview(productId);
+  hoverTimers[productId] = setInterval(() => {
+    index = (index + 1) % imgs.length;
+    const imgEl = document.getElementById('card-img-' + productId);
+    const badgeEl = document.getElementById('card-badge-' + productId);
+    if (imgEl) imgEl.src = imgs[index];
+    if (badgeEl) badgeEl.innerText = (index + 1) + '/' + imgs.length + ' Photos';
+  }, 1100);
+}
+
+function stopHoverPreview(productId) {
+  if (hoverTimers[productId]) {
+    clearInterval(hoverTimers[productId]);
+    delete hoverTimers[productId];
+  }
+  const product = products.find(p => p.id === productId);
+  if (!product) return;
+  const imgs = getProductImages(product);
+  if (imgs.length > 1) {
+    const imgEl = document.getElementById('card-img-' + productId);
+    const badgeEl = document.getElementById('card-badge-' + productId);
+    if (imgEl) imgEl.src = imgs[0];
+    if (badgeEl) badgeEl.innerText = '1/' + imgs.length + ' Photos';
+  }
+}
+
+function searchProducts() {
+  renderProducts(currentCategory);
+}
+
+
+function renderProducts(filterCategory) {
+  currentCategory = filterCategory;
+  const grid = document.getElementById('product-grid');
+  if (!grid) return;
+
+  const query = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
+  let filtered = filterCategory === 'all' ? products : products.filter(p => p.category === filterCategory);
+  if (query) {
+    filtered = filtered.filter(p =>
+      String(p.name || '').toLowerCase().includes(query) ||
+      String(p.desc || '').toLowerCase().includes(query)
+    );
+  }
+
+  if (filtered.length === 0) {
+    grid.innerHTML = '<p style="text-align:center; grid-column: 1/-1; color:#64748b;">No matching items found.</p>';
+    return;
+  }
+
+  grid.innerHTML = filtered.map(item => {
+    const imgs = getProductImages(item);
+    const isSoldOut = Boolean(item.outOfStock);
+    const ratingInfo = getRatingInfo(item);
+
+    const stockBadge = isSoldOut ? '<span class="out-of-stock-badge">OUT OF STOCK</span>' : '';
+    const badge = imgs.length > 1 ? '<span id="card-badge-' + item.id + '" class="photo-badge">1/' + imgs.length + ' Photos</span>' : '';
+
+    const imgSection = imgs.length > 0
+      ? '<div class="img-wrapper">' + stockBadge + '<img id="card-img-' + item.id + '" src="' + escapeHtml(imgs[0]) + '" alt="' + escapeHtml(item.name) + '">' + badge + '</div>'
+      : '<div style="position:relative; height:190px; background:#f1f5f9; display:flex; align-items:center; justify-content:center; border-radius:16px; margin-bottom:0.9rem; color:#64748b;">' + stockBadge + 'No Photo</div>';
+
+    const ratingHtml = ratingInfo.count > 0
+      ? '<div class="card-rating">⭐ ' + ratingInfo.avg + ' (' + ratingInfo.count + ')</div>'
+      : '<div class="card-rating" style="color:#94a3b8;">☆ No reviews yet</div>';
+
+    const descHtml = item.desc ? '<p class="prod-desc-text">' + escapeHtml(item.desc) + '</p>' : '';
+
+    const actionBtn = isSoldOut
+      ? '<button class="disabled-btn" disabled onclick="event.stopPropagation()">Out of Stock</button>'
+      : '<button onclick="event.stopPropagation(); addToCartById(' + item.id + ')">Add to Basket</button>';
+
+    const adminControls = isAdmin
+      ? '<button class="stock-toggle-btn" style="background:#0284c7;" onclick="event.stopPropagation(); editProductPrice(' + item.id + ')">✏️ Edit Price (₹' + Number(item.price) + ')</button>' +
+        '<button class="stock-toggle-btn" onclick="event.stopPropagation(); toggleStock(' + item.id + ')">' + (isSoldOut ? '✅ Mark In Stock' : '🚫 Mark Out of Stock') + '</button>' +
+        '<button class="delete-btn" onclick="event.stopPropagation(); deleteProduct(' + item.id + ')">Remove Item</button>'
+      : '';
+
+    return '<div class="card ' + (isSoldOut ? 'sold-out' : '') + '" onclick="openProductModal(' + item.id + ')" onmouseenter="startHoverPreview(' + item.id + ')" onmouseleave="stopHoverPreview(' + item.id + ')">' +
+        imgSection + ratingHtml + '<h3>' + escapeHtml(item.name) + '</h3>' + descHtml +
+        '<p class="price">₹' + Number(item.price) + '</p>' + actionBtn + adminControls +
+      '</div>';
+  }).join('');
+}
+
+function filterProducts(category, btnElement) {
+  document.querySelectorAll('.cat-btn').forEach(btn => btn.classList.remove('active'));
+  if (btnElement) btnElement.classList.add('active');
+  renderProducts(category);
+}
+
+function openProductModal(productId) {
+  const product = products.find(p => p.id === productId);
+  if (!product) return;
+
+  activeModalProductId = productId;
+  modalQty = 1;
+  document.getElementById('modal-qty-val').innerText = '1';
+
+  currentModalImages = getProductImages(product);
+  currentModalIndex = 0;
+
+  const mainImg = document.getElementById('modal-main-img');
+  const noImg = document.getElementById('modal-no-img');
+  const controls = document.getElementById('modal-img-controls');
+
+  if (currentModalImages.length > 0) {
+    mainImg.style.display = 'block';
+    noImg.style.display = 'none';
+    mainImg.src = currentModalImages[0];
+    controls.style.display = currentModalImages.length > 1 ? 'flex' : 'none';
+    document.getElementById('modal-img-counter').innerText = '1 / ' + currentModalImages.length;
+  } else {
+    mainImg.style.display = 'none';
+    noImg.style.display = 'block';
+    controls.style.display = 'none';
+  }
+
+  document.getElementById('modal-cat-tag').innerText = product.category;
+  document.getElementById('modal-prod-title').innerText = product.name;
+  document.getElementById('modal-prod-price').innerText = '₹' + product.price;
+  document.getElementById('modal-prod-desc').innerText = product.desc || 'Quality stationery & gift item available at Happy Basket, Indirapuram.';
+
+  const addBtn = document.getElementById('modal-add-cart-btn');
+  if (product.outOfStock) {
+    addBtn.disabled = true;
+    addBtn.innerText = 'Out of Stock';
+    addBtn.classList.add('disabled-btn');
+  } else {
+    addBtn.disabled = false;
+    addBtn.innerText = '🛒 Add to Basket to Order';
+    addBtn.classList.remove('disabled-btn');
+  }
+
+  renderModalReviews(product);
+  document.getElementById('product-modal').style.display = 'flex';
+}
+
+function changeModalImage(step) {
+  if (currentModalImages.length <= 1) return;
+  currentModalIndex = (currentModalIndex + step + currentModalImages.length) % currentModalImages.length;
+  document.getElementById('modal-main-img').src = currentModalImages[currentModalIndex];
+  document.getElementById('modal-img-counter').innerText = (currentModalIndex + 1) + ' / ' + currentModalImages.length;
+}
+
+
+function changeModalQty(step) {
+  modalQty = Math.max(1, modalQty + step);
+  document.getElementById('modal-qty-val').innerText = modalQty;
+}
+
+function addFromModal() {
+  const product = products.find(p => p.id === activeModalProductId);
+  if (!product || product.outOfStock) return;
+  document.getElementById('product-modal').style.display = 'none';
+  addToCart(product.name, product.price, modalQty);
+}
+
+function isValidIndianMobile(phone) {
+  return /^[6-9]\d{9}$/.test(phone);
+}
+
+function renderModalReviews(product) {
+  const ratingInfo = getRatingInfo(product);
+  document.getElementById('modal-rating-summary').innerText = ratingInfo.count > 0
+    ? '⭐ ' + ratingInfo.avg + ' out of 5 (' + ratingInfo.count + ' Customer Reviews)'
+    : '☆ No reviews yet — be the first to review!';
+
+  const list = document.getElementById('modal-reviews-list');
+  list.innerHTML = '';
+
+  const revs = Array.isArray(product.reviews) ? product.reviews : [];
+  if (revs.length === 0) {
+    list.innerHTML = '<p style="color:#64748b; font-size:0.88rem;">No reviews yet for this product.</p>';
+    return;
+  }
+
+  revs.forEach((r, idx) => {
+    const rating = Math.min(5, Math.max(1, Math.round(Number(r.rating)) || 5));
+    const stars = '⭐'.repeat(rating);
+    const deleteRevBtn = isAdmin
+      ? '<button type="button" onclick="deleteReview(' + product.id + ', ' + idx + ')" style="background:none; border:none; color:#ef4444; cursor:pointer; font-size:0.75rem; margin-left:8px;">[Delete]</button>'
+      : '';
+
+    const itemDiv = document.createElement('div');
+    itemDiv.className = 'review-item';
+    itemDiv.innerHTML =
+      '<div class="review-item-header">' +
+        '<span>' + escapeHtml(r.name) + deleteRevBtn + '</span>' +
+        '<span>' + stars + '</span>' +
+      '</div>' +
+      '<p style="color:#475569;">' + escapeHtml(r.comment) + '</p>';
+    list.appendChild(itemDiv);
+  });
+}
+
+async function submitProductReview() {
+  const product = products.find(p => p.id === activeModalProductId);
+  if (!product) return;
+
+  const revName = document.getElementById('rev-name').value.trim();
+  const revRating = Number(document.getElementById('rev-rating').value);
+  const revComment = document.getElementById('rev-comment').value.trim();
+
+  if (!revName || !revComment) {
+    alert('Please enter your name and a short review.');
+    return;
+  }
+  if (!GOOGLE_SHEET_URL) {
+    alert('Reviews are unavailable right now. Please try again later.');
+    return;
+  }
+
+  const button = document.querySelector('.submit-rev-btn');
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'addReview', productId: product.id, name: revName, rating: revRating, comment: revComment })
+    });
+    const data = await res.json();
+    if (!data || data.status !== 'saved') {
+      alert(data && data.message ? data.message : 'Your review could not be saved. Please try again.');
+      return;
+    }
+  } catch (err) {
+    console.error('Review submit failed:', err);
+    alert('Could not post your review. Please check your internet connection and try again.');
+    return;
+  } finally {
+    if (button) button.disabled = false;
+  }
+
+  product.reviews = [{ name: revName, rating: revRating, comment: revComment, date: '' }].concat(product.reviews || []);
+  localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+  document.getElementById('rev-name').value = '';
+  document.getElementById('rev-comment').value = '';
+  renderModalReviews(product);
+  renderProducts(currentCategory);
+  showToast('✅ Thank you! Your review has been posted.');
+  // Refresh from the cloud right away so the review shows its saved version.
+  syncFromGoogleSheets(() => {
+    const fresh = products.find(p => p.id === activeModalProductId);
+    if (fresh) renderModalReviews(fresh);
+    renderProducts(currentCategory);
+  }, { force: true });
+}
+
+async function deleteReview(productId, reviewIndex) {
+  if (!isAdmin) return;
+  const product = products.find(p => p.id === productId);
+  if (!product || !Array.isArray(product.reviews)) return;
+  const review = product.reviews[reviewIndex];
+  if (!review || !confirm('Delete this review?')) return;
+
+  try {
+    const res = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'deleteReview', adminKey: sessionAdminKey, productId: productId, review: review })
+    });
+    const data = await res.json();
+    if (!data || data.status !== 'saved') {
+      alert('Could not delete the review. Please try again.');
+      return;
+    }
+  } catch (err) {
+    alert('Could not delete the review. Check your internet connection and try again.');
+    return;
+  }
+
+  product.reviews.splice(reviewIndex, 1);
+  localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+  renderModalReviews(product);
+  renderProducts(currentCategory);
+}
+
+function closeProductModal(event, forceClose) {
+  if (forceClose || event.target.id === 'product-modal') {
+    document.getElementById('product-modal').style.display = 'none';
+  }
+}
+
+function calculateEarnedPoints(paidAmount) {
+  const amt = Number(paidAmount) || 0;
+  if (amt < MIN_BILL_FOR_POINTS) return 0;
+  return Math.floor(amt / 100) * POINTS_PER_100_RUPEES;
+}
+
+// Rupees a points balance is worth (5 points = ₹1, whole rupees only).
+function pointsToRupees(points) {
+  return Math.floor((Number(points) || 0) / POINTS_PER_RUPEE);
+}
+
+// Points that can be used on a bill: never more than the balance, never more than the bill,
+// and always a multiple of 5 so the discount is a whole number of rupees.
+function redeemablePointsFor(available, subtotal) {
+  const balance = Math.max(0, Number(available) || 0);
+  const cap = Math.floor(Math.max(0, Number(subtotal) || 0) * POINTS_PER_RUPEE);
+  const usable = Math.min(balance, cap);
+  return usable - (usable % POINTS_PER_RUPEE);
+}
+
+function getCustomerAccount(phone) {
+  if (!customerPointsMap[phone]) {
+    customerPointsMap[phone] = { available: 0, earned: 0, redeemed: 0 };
+  }
+  return customerPointsMap[phone];
+}
+
+function awardAndRedeemPoints(phone, earnedPts, redeemedPts) {
+  if (!isValidIndianMobile(phone)) return;
+  const acct = getCustomerAccount(phone);
+  acct.available = Math.max(0, acct.available - redeemedPts) + earnedPts;
+  acct.earned += earnedPts;
+  acct.redeemed += redeemedPts;
+  localStorage.setItem('happyBasketPoints', JSON.stringify(customerPointsMap));
+}
+
+let customerDashboardOrders = [];
+let customerDashboardPoints = { available: 0, earned: 0, redeemed: 0 };
+
+function renderCustomerDashboardData() {
+  const acct = customerDashboardPoints;
+  const myBills = customerDashboardOrders.filter(o => o.verified);
+  const rupeeVal = pointsToRupees(acct.available);
+
+  document.getElementById('cd-avail-points').innerText = acct.available + ' Pts (₹' + rupeeVal + ')';
+  document.getElementById('cd-earned-points').innerText = acct.earned + ' Pts';
+  document.getElementById('cd-total-bills').innerText = myBills.length;
+
+  const list = document.getElementById('cd-bills-list');
+  list.innerHTML = '';
+  if (myBills.length === 0) {
+    list.innerHTML = '<p style="text-align:center; color:#64748b; padding:1rem;">No verified paid bills found for this number yet.</p>';
+  } else {
+    myBills.forEach(order => {
+      const safeBill = String(order.billNo || '').replace(/[^A-Za-z0-9#-]/g, '');
+      const itemsSummary = (order.items || []).map(i => escapeHtml(i.name) + ' (' + Number(i.qty) + 'x)').join(', ');
+      const ptsNote = 'Earned: +' + (Number(order.pointsEarned) || 0) + ' Pts' + (order.pointsRedeemed ? ' | Redeemed: -' + Number(order.pointsRedeemed) + ' Pts' : '');
+      const card = document.createElement('div');
+      card.className = 'history-card';
+      card.innerHTML = '<div><strong>' + escapeHtml(order.billNo) + ' — ' + escapeHtml(order.customer) + '</strong>' +
+        '<span class="history-badge" style="background:#dcfce7; color:#15803d;">✅ PAID</span>' +
+        '<div style="font-size:0.8rem; color:#64748b; margin-top:3px;">🕒 ' + escapeHtml(order.date) + ' (' + escapeHtml(order.type) + ')</div>' +
+        '<div style="font-size:0.88rem; color:#334155; margin-top:4px;">' + itemsSummary + '</div>' +
+        '<div style="font-size:0.8rem; color:#15803d; font-weight:700; margin-top:3px;">🎁 ' + ptsNote + '</div></div>' +
+        '<div style="text-align:right;"><div style="font-size:1.15rem; font-weight:800; color:#0284c7;">₹' + (Number(order.total) || 0) + '</div>' +
+        '<button type="button" class="receipt-btn" style="padding:0.35rem 0.75rem; font-size:0.8rem; margin-top:5px;" onclick="viewReceiptByBillNo(\'' + safeBill + '\')">🧾 View Receipt</button></div>';
+      list.appendChild(card);
+    });
+  }
+  document.getElementById('cust-dash-results').style.display = 'block';
+}
+
+async function lookupCustomerDashboard() {
+  const phone = document.getElementById('cust-dash-phone').value.trim();
+  const pin = document.getElementById('cust-dash-pin').value.trim();
+  if (!isValidIndianMobile(phone)) {
+    alert('Please enter a valid 10-digit mobile number.');
+    return;
+  }
+  if (!/^\d{4,6}$/.test(pin)) {
+    alert('Please enter the pickup PIN (4 to 6 digits) from a previous order.');
+    return;
+  }
+  const button = document.querySelector('#customer-dashboard .pos-lookup-row button');
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'lookupCustomer', phone: phone, pin: pin })
+    });
+    const data = await response.json();
+    if (!data || data.status !== 'ok') {
+      document.getElementById('cust-dash-results').style.display = 'none';
+      alert(data && data.message ? data.message : 'The mobile number and pickup PIN could not be verified.');
+      return;
+    }
+    customerDashboardOrders = Array.isArray(data.orders) ? data.orders : [];
+    customerDashboardPoints = data.points || { available: 0, earned: 0, redeemed: 0 };
+    renderCustomerDashboardData();
+  } catch (err) {
+    console.error('Customer dashboard lookup failed:', err);
+    alert('Could not verify your details. Please check your internet connection and try again.');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+
+function populatePosCatalogDropdown() {
+  const datalist = document.getElementById('pos-catalog-datalist');
+  if (!datalist) return;
+  datalist.innerHTML = '';
+  products.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.name + ' — ₹' + p.price;
+    datalist.appendChild(opt);
+  });
+  checkPosCustomerPoints();
+  renderPosItems();
+}
+
+function autoFillPosPrice() {
+  const inputVal = document.getElementById('pos-item-name').value.trim();
+  const match = products.find(p =>
+    (p.name + ' — ₹' + p.price).toLowerCase() === inputVal.toLowerCase() ||
+    p.name.toLowerCase() === inputVal.toLowerCase()
+  );
+  if (match) {
+    document.getElementById('pos-item-name').value = match.name;
+    document.getElementById('pos-item-price').value = match.price;
+  }
+}
+
+function handlePosKey(event, field) {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  if (field === 'name') {
+    autoFillPosPrice();
+    const priceVal = document.getElementById('pos-item-price').value;
+    if (priceVal) {
+      document.getElementById('pos-item-qty').focus();
+      document.getElementById('pos-item-qty').select();
+    } else {
+      document.getElementById('pos-item-price').focus();
+    }
+  } else if (field === 'price') {
+    document.getElementById('pos-item-qty').focus();
+    document.getElementById('pos-item-qty').select();
+  } else if (field === 'qty') {
+    addPosItem();
+  }
+}
+
+function quickAddPosChip(itemName, itemPrice) {
+  const existing = posItems.find(i => i.name === itemName && i.price === itemPrice);
+  if (existing) {
+    existing.qty += 1;
+  } else {
+    posItems.push({ name: itemName, price: itemPrice, qty: 1 });
+  }
+  renderPosItems();
+}
+
+function checkPosCustomerPoints() {
+  const phone = document.getElementById('pos-cust-phone').value.trim();
+  const infoEl = document.getElementById('pos-points-info');
+  if (!isValidIndianMobile(phone)) {
+    infoEl.innerText = 'Enter 10-digit mobile to check available points.';
+    renderPosItems();
+    return;
+  }
+  const acct = getCustomerAccount(phone);
+  const rupeeVal = pointsToRupees(acct.available);
+  infoEl.innerText = '🎁 Customer has ' + acct.available + ' Happy Points (₹' + rupeeVal + ' redeemable).';
+  renderPosItems();
+}
+
+function addPosItem() {
+  autoFillPosPrice();
+  const name = document.getElementById('pos-item-name').value.trim();
+  const price = Number(document.getElementById('pos-item-price').value);
+  const qty = Number(document.getElementById('pos-item-qty').value) || 1;
+
+  if (!name || price <= 0) {
+    alert('Enter a valid item name and rate.');
+    return;
+  }
+
+  const existing = posItems.find(i => i.name.toLowerCase() === name.toLowerCase() && i.price === price);
+  if (existing) {
+    existing.qty += qty;
+  } else {
+    posItems.push({ name: name, price: price, qty: qty });
+  }
+
+  document.getElementById('pos-item-name').value = '';
+  document.getElementById('pos-item-price').value = '';
+  document.getElementById('pos-item-qty').value = 1;
+  document.getElementById('pos-item-name').focus();
+  renderPosItems();
+}
+
+function removePosItem(idx) {
+  posItems.splice(idx, 1);
+  renderPosItems();
+}
+
+function renderPosItems() {
+  const list = document.getElementById('pos-items-list');
+  if (!list) return;
+  list.innerHTML = '';
+
+  let subtotal = 0;
+  posItems.forEach((item, idx) => {
+    const sub = item.price * item.qty;
+    subtotal += sub;
+    const row = document.createElement('div');
+    row.className = 'cart-item';
+    row.innerHTML =
+      '<div><strong>' + escapeHtml(item.name) + '</strong> <small style="color:#64748b;">(₹' + item.price + ' x ' + item.qty + ')</small></div>' +
+      '<div><strong>₹' + sub + '</strong> <button type="button" class="logout-btn" style="padding:2px 8px; margin-left:6px;" onclick="removePosItem(' + idx + ')">✕</button></div>';
+    list.appendChild(row);
+  });
+
+  const phone = document.getElementById('pos-cust-phone').value.trim();
+  const availPts = isValidIndianMobile(phone) ? getCustomerAccount(phone).available : 0;
+  const redeemablePts = redeemablePointsFor(availPts, subtotal);
+  const redeemableRupees = pointsToRupees(redeemablePts);
+
+  document.getElementById('pos-redeemable-pts').innerText = redeemablePts;
+  document.getElementById('pos-redeemable-val').innerText = redeemableRupees;
+
+  const redeemChecked = document.getElementById('pos-redeem-toggle').checked;
+  const discount = redeemChecked ? redeemableRupees : 0;
+  const netTotal = Math.max(0, subtotal - discount);
+  const newPoints = calculateEarnedPoints(netTotal);
+
+  document.getElementById('pos-subtotal').innerText = '₹' + subtotal;
+  document.getElementById('pos-discount-val').innerText = '- ₹' + discount;
+  document.getElementById('pos-net-total').innerText = '₹' + netTotal;
+  document.getElementById('pos-points-earned').innerText = netTotal >= MIN_BILL_FOR_POINTS
+    ? '+' + newPoints + ' Pts'
+    : '0 Pts (Add ₹' + (MIN_BILL_FOR_POINTS - netTotal) + ' more for ' + POINTS_PER_100_RUPEES + ' Pts)';
+}
+
+function generateManualPosBill() {
+  if (!isAdmin) return;
+  const name = document.getElementById('pos-cust-name').value.trim() || 'Walk-in Customer';
+  const phone = document.getElementById('pos-cust-phone').value.trim();
+
+  if (posItems.length === 0) {
+    alert('Add at least one item to the counter bill first.');
+    return;
+  }
+  if (phone && !isValidIndianMobile(phone)) {
+    alert('Enter a valid 10-digit mobile number (or leave blank for anonymous walk-in).');
+    return;
+  }
+
+  const subtotal = posItems.reduce((s, i) => s + i.price * i.qty, 0);
+  const availPts = isValidIndianMobile(phone) ? getCustomerAccount(phone).available : 0;
+  const redeemChecked = document.getElementById('pos-redeem-toggle').checked;
+  const pointsRedeemed = redeemChecked ? redeemablePointsFor(availPts, subtotal) : 0;
+  const discountRupees = pointsToRupees(pointsRedeemed);
+  const netTotal = Math.max(0, subtotal - discountRupees);
+  const pointsEarned = isValidIndianMobile(phone) ? calculateEarnedPoints(netTotal) : 0;
+
+  if (isValidIndianMobile(phone)) {
+    awardAndRedeemPoints(phone, pointsEarned, pointsRedeemed);
+  }
+
+  const saved = saveOrderToHistory('Counter POS Bill', name, phone || 'Walk-in', posItems, netTotal, true, pointsEarned, pointsRedeemed);
+
+  posItems = [];
+  document.getElementById('pos-cust-name').value = '';
+  document.getElementById('pos-cust-phone').value = '';
+  document.getElementById('pos-redeem-toggle').checked = false;
+  checkPosCustomerPoints();
+  renderPosItems();
+
+  populateReceiptModal(saved);
+}
+
+function saveOrderToHistory(type, customerName, customerPhone, itemsArray, totalAmount, isVerifiedPaid, ptsEarned, ptsRedeemed) {
+  const billNo = '#HB-' + secureRandomToken(8);
+  const pickupPin = secureRandomDigits(6);
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('en-IN') + ' ' + now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+  const record = {
+    billNo: billNo,
+    pin: pickupPin,
+    date: dateStr,
+    type: type,
+    customer: customerName,
+    phone: customerPhone,
+    verified: Boolean(isVerifiedPaid),
+    pointsEarned: Number(ptsEarned) || 0,
+    pointsRedeemed: Number(ptsRedeemed) || 0,
+    items: itemsArray.map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+    total: Number(totalAmount) || 0
+  };
+
+  orderHistory.unshift(record);
+  localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+
+  if (isAdmin && sessionAdminKey) {
+    syncAdminStateToGoogleSheets();
+  } else {
+    pushNewCustomerOrderToSheet(record);
+  }
+
+  return record;
+}
+
+
+function verifyAndMarkPaid(billNo) {
+  if (!isAdmin) return;
+  const order = orderHistory.find(o => o.billNo === billNo);
+  if (!order || order.verified) return;
+
+  if (Number(order.total) <= 0) {
+    const enteredAmt = prompt('Enter final bill amount in ₹ for ' + order.customer + ' (' + order.type + '):');
+    if (enteredAmt === null) return;
+    const finalRupees = Number(enteredAmt);
+    if (isNaN(finalRupees) || finalRupees <= 0) {
+      alert('Please enter a valid amount greater than ₹0.');
+      return;
+    }
+    order.total = finalRupees;
+    if (order.items && order.items.length > 0) {
+      order.items[0].price = Math.round(finalRupees / (order.items[0].qty || 1));
+    }
+  }
+
+  order.verified = true;
+  const earned = calculateEarnedPoints(order.total);
+  order.pointsEarned = earned;
+  if (isValidIndianMobile(order.phone)) {
+    awardAndRedeemPoints(order.phone, earned, 0);
+  }
+  localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+  syncAdminStateToGoogleSheets();
+  renderOrderHistory();
+}
+
+function deleteSingleOrder(billNo) {
+  if (!isAdmin) return;
+  const idx = orderHistory.findIndex(o => o.billNo === billNo);
+  if (idx === -1) return;
+  if (confirm('Delete ' + billNo + ' from order history?')) {
+    orderHistory.splice(idx, 1);
+    localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+    addPendingDelete([billNo]);
+    syncAdminStateToGoogleSheets();
+    renderOrderHistory();
+  }
+}
+
+function renderOrderHistory() {
+  const list = document.getElementById('order-history-list');
+  if (!list) return;
+
+  const query = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
+  const verifiedOrders = orderHistory.filter(o => o.verified);
+  const pendingOrders = orderHistory.filter(o => !o.verified);
+  const totalRevenue = verifiedOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+
+  const elVer = document.getElementById('stat-verified-orders');
+  const elRev = document.getElementById('stat-total-revenue');
+  const elPen = document.getElementById('stat-pending-orders');
+  if (elVer) elVer.innerText = verifiedOrders.length;
+  if (elRev) elRev.innerText = '₹' + totalRevenue;
+  if (elPen) elPen.innerText = pendingOrders.length;
+
+  const filtered = query
+    ? orderHistory.filter(o =>
+        String(o.billNo || '').toLowerCase().includes(query) ||
+        String(o.pin || '').includes(query) ||
+        String(o.phone || '').includes(query) ||
+        String(o.customer || '').toLowerCase().includes(query)
+      )
+    : orderHistory;
+
+  if (filtered.length === 0) {
+    list.innerHTML = '<p style="text-align:center; color:#64748b; padding:1.5rem;">No recorded orders found.</p>';
+    return;
+  }
+
+  list.innerHTML = '';
+  filtered.forEach(order => {
+    const safeBill = String(order.billNo || '').replace(/[^A-Za-z0-9#-]/g, '');
+    const itemsSummary = (order.items || []).map(i => escapeHtml(i.name) + ' (' + Number(i.qty) + 'x)').join(', ');
+    const statusHtml = order.verified
+      ? '<span class="history-badge" style="background:#dcfce7; color:#15803d;">✅ VERIFIED PAID (+' + (Number(order.pointsEarned) || 0) + ' Pts)</span>'
+      : '<span class="history-badge" style="background:#fef3c7; color:#b45309;">⏳ PENDING WHATSAPP CHECK</span>';
+
+    const verifyBtn = !order.verified
+      ? '<button type="button" class="verify-btn" onclick="verifyAndMarkPaid(\'' + safeBill + '\')">✅ Verify &amp; Mark Paid</button>'
+      : '';
+
+    const card = document.createElement('div');
+    card.className = 'history-card';
+    card.innerHTML =
+      '<div>' +
+        '<strong>' + escapeHtml(order.billNo) + ' — ' + escapeHtml(order.customer) + '</strong>' + statusHtml +
+        '<div style="font-size:0.84rem; color:#0284c7; font-weight:700; margin-top:3px;">📞 ' + escapeHtml(order.phone || 'Counter') + ' | 🔑 Pickup PIN: ' + escapeHtml(order.pin || '----') + '</div>' +
+        '<div style="font-size:0.8rem; color:#64748b;">🕒 ' + escapeHtml(order.date) + ' (' + escapeHtml(order.type) + ')</div>' +
+        '<div style="font-size:0.88rem; color:#334155; margin-top:4px;">' + itemsSummary + '</div>' +
+      '</div>' +
+      '<div style="text-align:right;">' +
+        '<div style="font-size:1.15rem; font-weight:800; color:#0284c7;">₹' + (Number(order.total) || 0) + '</div>' +
+        verifyBtn + pickupReminderButton(order) +
+        '<button type="button" class="receipt-btn" style="padding:0.35rem 0.7rem; font-size:0.8rem; margin-top:5px;" onclick="viewReceiptByBillNo(\'' + safeBill + '\')">🧾 Bill</button>' +
+        '<button type="button" class="logout-btn" style="padding:0.35rem 0.65rem; font-size:0.8rem; margin-top:5px; margin-left:4px;" onclick="deleteSingleOrder(\'' + safeBill + '\')">✕</button>' +
+      '</div>';
+    list.appendChild(card);
+  });
+}
+
+function viewReceiptByBillNo(billNo) {
+  const order = (!isAdmin ? customerDashboardOrders.find(o => o.billNo === billNo) : null) || orderHistory.find(o => o.billNo === billNo) || customerDashboardOrders.find(o => o.billNo === billNo);
+  if (order) populateReceiptModal(order);
+}
+
+function exportOrdersCSV() {
+  if (!isAdmin || orderHistory.length === 0) {
+    alert('No orders to export yet.');
+    return;
+  }
+  const header = ['Bill No', 'PIN', 'Status', 'Date', 'Type', 'Customer', 'Phone', 'Points Earned', 'Points Redeemed', 'Items', 'Total (INR)'];
+  const rows = orderHistory.map(o => [
+    o.billNo, o.pin || '', o.verified ? 'PAID' : 'PENDING', o.date, o.type, o.customer, o.phone || '',
+    o.pointsEarned || 0, o.pointsRedeemed || 0,
+    (o.items || []).map(i => i.name + ' x' + i.qty).join(' | '),
+    o.total
+  ].map(csvCell).join(','));
+  const csv = [header.map(csvCell).join(',')].concat(rows).join('\n') + '\n';
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'happy-basket-orders.csv';
+  a.click();
+}
+
+function clearOrderHistory() {
+  if (!isAdmin) return;
+  if (confirm('Permanently erase all saved order history?')) {
+    addPendingDelete(orderHistory.map(o => o.billNo));
+    orderHistory = [];
+    localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+    syncAdminStateToGoogleSheets();
+    renderOrderHistory();
+  }
+}
+
+function populateReceiptModal(order) {
+  document.getElementById('rec-bill-no').innerText = order.billNo;
+  document.getElementById('rec-date').innerText = order.date;
+  document.getElementById('rec-cust-name').innerText = order.customer;
+  document.getElementById('rec-cust-phone').innerText = order.phone || '-';
+
+  const banner = document.getElementById('rec-status-banner');
+  const footNote = document.getElementById('rec-foot-note');
+  const ptsBox = document.getElementById('rec-points-summary');
+
+  if (order.verified) {
+    banner.innerText = 'OFFICIAL PAID RECEIPT';
+    banner.classList.add('paid');
+    footNote.innerText = 'Thank you for shopping at Happy Basket! Visit again 😊';
+    if (isValidIndianMobile(order.phone)) {
+      const isCustomerDashboardReceipt = !isAdmin && customerDashboardOrders.some(o => o.billNo === order.billNo);
+      const acct = isCustomerDashboardReceipt ? customerDashboardPoints : getCustomerAccount(order.phone);
+      const rupeeVal = pointsToRupees(acct.available);
+      ptsBox.style.display = 'block';
+      ptsBox.innerText = '🎁 Points Earned: +' + (order.pointsEarned || 0) + ' Pts' +
+        (order.pointsRedeemed ? ' | Redeemed: -' + order.pointsRedeemed + ' Pts' : '') +
+        ' | Balance: ' + acct.available + ' Pts (₹' + rupeeVal + ')';
+    } else {
+      ptsBox.style.display = 'none';
+    }
+  } else {
+    banner.innerText = 'ESTIMATE SLIP (UNPAID)';
+    banner.classList.remove('paid');
+    ptsBox.style.display = 'none';
+    footNote.innerText = 'Unpaid estimate only. Valid only after WhatsApp confirmation & counter payment.';
+  }
+
+  const tbody = document.getElementById('rec-items-body');
+  tbody.innerHTML = '';
+  order.items.forEach(item => {
+    const sub = item.price * item.qty;
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + escapeHtml(item.name) + '</td><td>' + item.qty + '</td><td>₹' + item.price + '</td><td>₹' + sub + '</td>';
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('rec-grand-total').innerText = '₹' + order.total;
+  document.getElementById('receipt-modal').style.display = 'flex';
+}
+
+function openEstimateSlip() {
+  if (cart.length === 0) {
+    alert('Add at least one item to your basket first.');
+    return;
+  }
+  const custName = document.getElementById('cust-name').value.trim() || 'Guest';
+  const custPhone = document.getElementById('cust-phone').value.trim() || 'Not provided';
+  const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('en-IN') + ' ' + now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  populateReceiptModal({ billNo: '#ESTIMATE', date: dateStr, customer: custName, phone: custPhone, items: cart, total: total, verified: false });
+}
+
+function closeReceiptModal(event, forceClose) {
+  if (forceClose || event.target.id === 'receipt-modal') {
+    document.getElementById('receipt-modal').style.display = 'none';
+  }
+}
+
+function toggleBasket() {
+  const drawer = document.getElementById('cart-drawer');
+  const overlay = document.getElementById('cart-overlay');
+  drawer.classList.toggle('open');
+  overlay.style.display = drawer.classList.contains('open') ? 'block' : 'none';
+  renderBasket();
+}
+
+function toggleAddressField() {
+  updateWhatsAppLink();
+}
+
+function addToCart(name, price, quantity) {
+  const qtyToAdd = quantity || 1;
+  const existing = cart.find(item => item.name === name);
+  if (existing) {
+    existing.qty += qtyToAdd;
+  } else {
+    cart.push({ name: name, price: price, qty: qtyToAdd });
+  }
+  updateBasketCount();
+  toggleBasket();
+}
+
+function changeQty(index, amount) {
+  cart[index].qty += amount;
+  if (cart[index].qty <= 0) cart.splice(index, 1);
+  updateBasketCount();
+  renderBasket();
+}
+
+function updateBasketCount() {
+  document.getElementById('cart-count').innerText = cart.reduce((sum, item) => sum + item.qty, 0);
+}
+
+function renderBasket() {
+  const container = document.getElementById('cart-items');
+  const totalEl = document.getElementById('cart-total-price');
+  container.innerHTML = '';
+
+  if (cart.length === 0) {
+    container.innerHTML = '<p style="text-align:center; color:#64748b; margin-top:2rem;">Your Happy Basket is empty.</p>';
+    totalEl.innerText = '₹0';
+    updateWhatsAppLink();
+    return;
+  }
+
+  let total = 0;
+  cart.forEach((item, index) => {
+    const itemTotal = item.price * item.qty;
+    total += itemTotal;
+    const row = document.createElement('div');
+    row.className = 'cart-item';
+    row.innerHTML =
+      '<div><strong>' + escapeHtml(item.name) + '</strong><br><small style="color:#64748b;">₹' + item.price + ' x ' + item.qty + ' = ₹' + itemTotal + '</small></div>' +
+      '<div class="qty-controls"><button onclick="changeQty(' + index + ', -1)">-</button><span>' + item.qty + '</span><button onclick="changeQty(' + index + ', 1)">+</button></div>';
+    container.appendChild(row);
+  });
+
+  totalEl.innerText = '₹' + total;
+  updateWhatsAppLink();
+}
+
+function buildWhatsAppOrderMessage(custName, custPhone, billNo, pin) {
+  let message = "Hello Happy Basket! 🧺\n";
+  if (billNo && pin) message += "*Order Ref:* " + billNo + " | *Pickup PIN:* " + pin + "\n";
+  message += "*Name:* " + (custName || "Customer") + "\n*Mobile:* " + (custPhone || "-") + "\n*Order Type:* Store Pickup\n\n*Order Details:*\n";
+
+  let total = 0;
+  cart.forEach((item, i) => {
+    const sub = item.price * item.qty;
+    message += (i + 1) + ". " + item.name + " (" + item.qty + "x) - ₹" + sub + "\n";
+    total += sub;
+  });
+
+  message += "\n*Total Payable: ₹" + total + "*";
+  return message;
+}
+
+function updateWhatsAppLink() {
+  const link = document.getElementById('whatsapp-link');
+  if (!link) return;
+  const msg = buildWhatsAppOrderMessage(document.getElementById('cust-name').value.trim(), document.getElementById('cust-phone').value.trim(), null, null);
+  link.href = ["https://wa", "me/" + SHOP_WHATSAPP + "?text=" + encodeURIComponent(msg)].join(".");
+}
+
+function validateOrder() {
+  if (cart.length === 0) {
+    alert("Your basket is empty!");
+    return false;
+  }
+  const custName = document.getElementById('cust-name').value.trim();
+  const custPhone = document.getElementById('cust-phone').value.trim();
+
+  if (custName.length < 2) {
+    alert("Please enter your full name before ordering.");
+    return false;
+  }
+  if (!isValidIndianMobile(custPhone)) {
+    alert("Please enter a valid 10-digit Indian mobile number so we can credit your Happy Points.");
+    return false;
+  }
+
+  const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const saved = saveOrderToHistory('WhatsApp Pickup', custName, custPhone, cart, total, false, 0, 0);
+  const msg = buildWhatsAppOrderMessage(custName, custPhone, saved.billNo, saved.pin);
+  const waUrl = ["https://wa", "me/" + SHOP_WHATSAPP + "?text=" + encodeURIComponent(msg)].join(".");
+
+  cart = [];
+  updateBasketCount();
+  renderBasket();
+  toggleBasket();
+
+  window.location.href = waUrl;
+  return false;
+}
+
+function updatePrintFileList() {
+  const input = document.getElementById('print-files');
+  const summary = document.getElementById('print-file-summary');
+  if (!input || !summary) return;
+  const files = Array.from(input.files);
+  summary.innerText = files.length === 0 ? 'No files selected yet.' : '✅ ' + files.length + ' file(s) ready: ' + files.map(f => f.name).join(', ');
+}
+
+function sendPrintOrder() {
+  const name = document.getElementById('print-cust-name').value.trim();
+  const phone = document.getElementById('print-cust-phone').value.trim();
+  if (name.length < 2 || !isValidIndianMobile(phone)) {
+    alert('Please enter your full name and a valid 10-digit Indian mobile number.');
+    return;
+  }
+
+  const files = Array.from(document.getElementById('print-files')?.files || []);
+  const color = document.getElementById('print-color').value;
+  const size = document.getElementById('print-size').value;
+  const sides = document.getElementById('print-sides').value;
+  const copies = Number(document.getElementById('print-copies').value) || 1;
+  const notes = document.getElementById('print-notes').value.trim();
+
+  const saved = saveOrderToHistory('Printout', name, phone, [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }], 0, false, 0, 0);
+
+  let msg = "Hello Happy Basket! 🖨️\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
+  msg += files.length > 0 ? "*Files (" + files.length + "):* " + files.map(f => f.name).join(', ') + "\n" : "*Files:* Sending in chat\n";
+  if (notes) msg += "*Notes:* " + notes + "\n";
+
+  alert("Opening WhatsApp! Your Pickup PIN is " + saved.pin + ". Remember to tap the 📎 Attach icon inside WhatsApp to send your files.");
+  window.location.href = ["https://wa", "me/" + SHOP_WHATSAPP + "?text=" + encodeURIComponent(msg)].join(".");
+}
+
+renderProducts('all');
+applyStoreTimings();
+syncFromGoogleSheets();
