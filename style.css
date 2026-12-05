@@ -2460,3 +2460,84 @@ input[type="file"]::-webkit-file-upload-button:hover {
     font-size: 0.8rem;
   }
 }
+/* =========================================================
+   MOBILE LAYOUT & DRAWER FIXES (ORDER CARDS + CART DRAWER)
+   ========================================================= */
+
+.history-container,
+.print-container,
+.owner-box {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+.history-card {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+@media (max-width: 768px) {
+  .history-container {
+    padding: 1rem 0.85rem !important;
+  }
+
+  .history-card {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.75rem !important;
+    padding: 0.9rem !important;
+  }
+
+  .history-card > div:first-child,
+  .history-card > div:last-child {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .history-card > div:last-child {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    gap: 0.45rem !important;
+    padding-top: 0.6rem;
+    border-top: 1px dashed #cbd5e1;
+    text-align: left !important;
+  }
+
+  .history-card > div:last-child > div:first-child {
+    flex-basis: 100% !important;
+    text-align: left !important;
+    font-size: 1.15rem !important;
+    margin-bottom: 0.2rem !important;
+  }
+
+  .history-card > div:last-child button {
+    white-space: normal !important;
+    padding: 0.48rem 0.75rem !important;
+    font-size: 0.78rem !important;
+  }
+}
+
+.cart-drawer {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
+.cart-items {
+  flex: 1 1 auto;
+  min-height: 80px;
+  overflow-y: auto;
+}
+
+.cart-footer {
+  flex: 0 0 auto;
+  padding: 0.9rem 1rem calc(1rem + env(safe-area-inset-bottom));
+}
