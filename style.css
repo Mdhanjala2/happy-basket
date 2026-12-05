@@ -2644,3 +2644,57 @@ input[type="file"]::-webkit-file-upload-button:hover {
     padding-bottom: 4.5rem !important;
   }
 }
+/* =========================================================
+   MOBILE ORDER ACTION BUTTONS ARRANGEMENT (PHONE VIEW)
+   ========================================================= */
+@media screen and (max-width: 768px) {
+  .history-card {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    padding: 0.9rem !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Action container holding ₹99 + Verify + Pay & Pickup Reminder + Bill + X */
+  .history-card > div:last-child {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 0.45rem !important;
+    width: 100% !important;
+    margin-top: 0.7rem !important;
+    padding-top: 0.65rem !important;
+    border-top: 1px dashed #cbd5e1 !important;
+    text-align: left !important;
+  }
+
+  /* Price ₹99 on its own top row */
+  .history-card > div:last-child > div:first-child {
+    flex: 0 0 100% !important;
+    width: 100% !important;
+    font-size: 1.2rem !important;
+    margin-bottom: 0.2rem !important;
+    text-align: left !important;
+  }
+
+  /* All 4 action buttons wrap cleanly inside the card */
+  .history-card > div:last-child button {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    padding: 0.5rem 0.65rem !important;
+    font-size: 0.78rem !important;
+    margin: 0 !important;
+    white-space: nowrap !important;
+    text-align: center !important;
+  }
+
+  /* Keep the X delete button compact */
+  .history-card > div:last-child button.logout-btn {
+    flex: 0 0 36px !important;
+    padding: 0.5rem 0 !important;
+  }
+}
