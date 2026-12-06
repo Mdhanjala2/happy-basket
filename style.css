@@ -2562,3 +2562,264 @@ input[type="file"]::-webkit-file-upload-button:hover {
   }
 }
 
+/* =========================================================
+   COUNTER POS & NEW ITEM GRID — WINDOWS + ANDROID RESPONSIVE FIX
+   ========================================================= */
+
+.pos-quick-chips button.pos-cat-pill.active {
+  background: linear-gradient(135deg, #0284c7, #4f46e5);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.28);
+}
+
+/* Windows / Desktop: Clean 1-row alignment */
+.pos-item-controls {
+  display: grid;
+  grid-template-columns: minmax(220px, 2.2fr) minmax(110px, 1fr) minmax(75px, 0.7fr) auto;
+  gap: 0.65rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.pos-search-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.pos-search-wrap input,
+.pos-item-controls input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 0.85rem;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 0.95rem;
+  box-sizing: border-box;
+}
+
+.pos-item-controls input:focus {
+  outline: none;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+.pos-add-line-btn {
+  height: 44px;
+  padding: 0 1.15rem;
+  white-space: nowrap;
+}
+
+/* Live clickable suggestion dropdown */
+.pos-suggestions-dropdown {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  background: #ffffff;
+  border: 1.5px solid #0284c7;
+  border-radius: 14px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 350;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Consistent height & alignment for newly added Shop Cards */
+.product-grid {
+  align-items: stretch;
+}
+
+.product-grid .card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+}
+
+.product-grid .card .img-wrapper,
+.product-grid .card > div:first-child {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.product-grid .card h3 {
+  min-height: 2.5em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.product-grid .card .prod-desc-text {
+  flex: 1 1 auto;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Android / Mobile Layout (<= 680px) */
+@media (max-width: 680px) {
+  #pos-cat-filters,
+  .pos-quick-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+  }
+  #pos-cat-filters::-webkit-scrollbar,
+  .pos-quick-chips::-webkit-scrollbar {
+    display: none;
+  }
+  #pos-cat-filters button,
+  .pos-quick-chips button {
+    flex: 0 0 auto;
+  }
+
+  .pos-item-controls {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.55rem;
+  }
+
+  .pos-search-wrap {
+    grid-column: 1 / -1;
+  }
+
+  .pos-add-line-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 46px;
+    font-size: 0.95rem;
+  }
+
+  .pos-search-wrap input,
+  .pos-item-controls input {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .pos-suggestions-dropdown {
+    max-height: 210px;
+  }
+
+  .product-grid .card h3 {
+    min-height: 2.4em;
+    font-size: 0.88rem;
+  }
+}
+/* =========================================================
+   CAMERA CAPTURE BUTTON + FULL-SCREEN IMAGE LIGHTBOX
+   ========================================================= */
+.camera-upload-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.camera-upload-row input[type="file"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.camera-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0 1rem;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ec4899, #8b5cf6);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(219, 39, 119, 0.25);
+}
+
+.camera-btn:hover {
+  box-shadow: 0 10px 22px rgba(219, 39, 119, 0.35);
+}
+
+.lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 15, 28, 0.94);
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.lightbox-overlay img {
+  max-width: 94vw;
+  max-height: 86vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.lightbox-close {
+  position: fixed;
+  top: 16px;
+  right: 20px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 1.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 510;
+}
+
+.lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.lightbox-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 1.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 510;
+}
+
+.lightbox-prev { left: 16px; }
+.lightbox-next { right: 16px; }
+
+.lightbox-counter {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.8);
+  color: #ffffff;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
