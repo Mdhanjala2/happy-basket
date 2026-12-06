@@ -55,13 +55,24 @@ let logoTapTimer = null;
 let pendingDeleteBillNos = JSON.parse(localStorage.getItem('happyBasketPendingDeletes')) || [];
 let lastSyncAt = 0;
 let lastSyncWasAdmin = false;
-const SYNC_MIN_INTERVAL_MS = 8000;   // avoid re-downloading the catalogue on every page switch
-let productSaveSeq = 0;              // ignores out-of-date save responses
-let productSavesPending = 0;         // no catalogue overwrite while a save is in flight
-let productsDirty = false;           // a local edit failed to reach the cloud and must be retried
+const SYNC_MIN_INTERVAL_MS = 8000;
+let productSaveSeq = 0;
+let productSavesPending = 0;
+let productsDirty = false;
 const UNSENT_ORDERS_KEY = 'happyBasketUnsentOrders';
 let unsentOrders = JSON.parse(localStorage.getItem(UNSENT_ORDERS_KEY)) || [];
 let flushingOrders = false;
+
+function purgeCachedCustomerRecords() {
+  orderHistory = [];
+  customerPointsMap = {};
+  pendingDeleteBillNos = [];
+  lastSyncAt = 0;
+  lastSyncWasAdmin = false;
+  localStorage.removeItem('happyBasketOrders');
+  localStorage.removeItem('happyBasketPoints');
+  localStorage.removeItem('happyBasketPendingDeletes');
+}
 
 function showToast(message) {
   let el = document.getElementById('hb-toast');
@@ -85,7 +96,7 @@ function escapeHtml(value) {
 
 function csvCell(value) {
   let text = value == null ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; // stops spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
@@ -112,7 +123,6 @@ function addToCartById(productId) {
   if (!product || product.outOfStock) return;
   addToCart(product.name, product.price, 1);
 }
-
 async function syncFromGoogleSheets(onComplete, options = {}) {
   if (!GOOGLE_SHEET_URL) return;
   const adminNow = Boolean(isAdmin && sessionAdminKey);
@@ -125,7 +135,6 @@ async function syncFromGoogleSheets(onComplete, options = {}) {
   lastSyncWasAdmin = adminNow;
 
   try {
-    // Public catalogue and admin records download at the same time instead of one after the other.
     const publicReq = fetch(GOOGLE_SHEET_URL + '?t=' + now).then(r => r.json());
     const adminReq = adminNow
       ? fetch(GOOGLE_SHEET_URL, {
@@ -138,7 +147,7 @@ async function syncFromGoogleSheets(onComplete, options = {}) {
     if (data && data.status === 'ok') {
       if (Array.isArray(data.products) && data.productsInitialized === true) {
         if (productsDirty && adminNow) {
-          await persistProductsToGoogleSheets({ silent: true });       // push the unsaved local edit first
+          await persistProductsToGoogleSheets({ silent: true });
         } else if (productSavesPending === 0 && !productsDirty) {
           products = data.products;
           localStorage.setItem('happyBasketProducts', JSON.stringify(products));
@@ -158,7 +167,6 @@ async function syncFromGoogleSheets(onComplete, options = {}) {
       }
     }
 
-    // Only an authenticated admin can download the full order and points records.
     if (adminNow && adminData && adminData.status === 'ok') {
       let needsLegacyMigration = false;
       if (Array.isArray(adminData.orders)) {
@@ -183,7 +191,7 @@ async function syncFromGoogleSheets(onComplete, options = {}) {
     flushUnsentOrders();
     if (typeof onComplete === 'function') onComplete();
   } catch (err) {
-    lastSyncAt = 0; // allow an immediate retry next time
+    lastSyncAt = 0;
     console.warn('Offline or Google Sheet sync delayed:', err);
   }
 }
@@ -204,7 +212,6 @@ async function persistProductsToGoogleSheets(options = {}) {
         reviews: Array.isArray(p.reviews) ? p.reviews : []
       }))
     };
-    // One request: the server replies with the saved catalogue (including new photo links).
     const res = await fetch(GOOGLE_SHEET_URL, {
       method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
@@ -223,7 +230,7 @@ async function persistProductsToGoogleSheets(options = {}) {
     if (!options.silent) showToast('✅ Saved to the cloud');
     return true;
   } catch (err) {
-    productsDirty = true;   // keep the local edit and retry on the next sync or save
+    productsDirty = true;
     console.error('Product cloud sync failed:', err);
     if (!options.silent) alert('Could not save to the cloud (' + err.message + '). Your change is kept on this device and will be retried. Check your connection.');
     return false;
@@ -232,8 +239,6 @@ async function persistProductsToGoogleSheets(options = {}) {
   }
 }
 
-// Customer orders are sent with keepalive (survives the jump to WhatsApp) and kept in a queue
-// until the sheet confirms them, so an order is never lost to a failed request.
 function pushNewCustomerOrderToSheet(orderObj) {
   if (!GOOGLE_SHEET_URL) return;
   unsentOrders.push(orderObj);
@@ -254,10 +259,9 @@ async function flushUnsentOrders() {
         });
         data = await res.json();
       } catch (err) {
-        break; // no connection: keep the queue and try again later
+        break;
       }
-      if (data && data.retry) break; // server busy: try again later
-      // Saved, already saved (duplicate), or rejected as invalid: none of these will change on retry.
+      if (data && data.retry) break;
       unsentOrders = unsentOrders.filter(o => o.billNo !== order.billNo);
       localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
     }
@@ -286,7 +290,6 @@ async function syncAdminStateToGoogleSheets() {
     console.warn('Could not push admin state to Google Sheet:', err);
   }
 }
-
 function secretLogoTap() {
   logoTapCount++;
   clearTimeout(logoTapTimer);
@@ -364,6 +367,7 @@ async function adminLogin() {
     document.getElementById('header-add-btn').style.display = 'none';
     document.getElementById('header-pos-btn').style.display = 'none';
     document.getElementById('header-history-btn').style.display = 'none';
+    purgeCachedCustomerRecords();
     showOnlyShop();
     alert('Logged out of Admin Mode.');
     renderProducts(currentCategory);
@@ -470,10 +474,10 @@ function addProductToStore(name, desc, price, category, imagesArray) {
   document.getElementById('prod-desc').value = '';
   document.getElementById('prod-price').value = '';
   document.getElementById('prod-image').value = '';
+  updateAdminPhotoPreview();
   alert('Product added to Happy Basket!');
   renderProducts(currentCategory);
 }
-
 
 function formatTime12Hour(time24) {
   if (!time24 || !time24.includes(':')) return time24;
@@ -495,7 +499,6 @@ function saveStoreTimings() {
   syncAdminStateToGoogleSheets();
   alert('Store timings updated & synced to cloud!');
 }
-
 function applyStoreTimings() {
   const safeOpen = /^\d{2}:\d{2}$/.test(String(storeSettings.openTime || '')) ? storeSettings.openTime : '10:00';
   const safeClose = /^\d{2}:\d{2}$/.test(String(storeSettings.closeTime || '')) ? storeSettings.closeTime : '21:30';
@@ -591,7 +594,6 @@ async function resetAllPoints() {
   showToast('All customer points have been reset.');
 }
 
-// Shows a WhatsApp reminder button for any order with a valid mobile number.
 function pickupReminderButton(order) {
   if (order.verified || !isValidIndianMobile(order.phone)) return '';
   const safeBill = String(order.billNo || '').replace(/[^A-Za-z0-9#-]/g, '');
@@ -683,7 +685,6 @@ function stopHoverPreview(productId) {
 function searchProducts() {
   renderProducts(currentCategory);
 }
-
 
 function renderProducts(filterCategory) {
   currentCategory = filterCategory;
@@ -791,13 +792,54 @@ function openProductModal(productId) {
   renderModalReviews(product);
   document.getElementById('product-modal').style.display = 'flex';
 }
-
 function changeModalImage(step) {
   if (currentModalImages.length <= 1) return;
   currentModalIndex = (currentModalIndex + step + currentModalImages.length) % currentModalImages.length;
   document.getElementById('modal-main-img').src = currentModalImages[currentModalIndex];
   document.getElementById('modal-img-counter').innerText = (currentModalIndex + 1) + ' / ' + currentModalImages.length;
 }
+function openImageLightbox() {
+  if (!currentModalImages || currentModalImages.length === 0) return;
+  const lb = document.getElementById('image-lightbox');
+  const fullImg = document.getElementById('lightbox-full-img');
+  const prevBtn = document.getElementById('lb-prev-btn');
+  const nextBtn = document.getElementById('lb-next-btn');
+  const counter = document.getElementById('lightbox-counter');
+  if (!lb || !fullImg) return;
+
+  fullImg.src = currentModalImages[currentModalIndex];
+  const hasMultiple = currentModalImages.length > 1;
+  if (prevBtn) prevBtn.style.display = hasMultiple ? 'flex' : 'none';
+  if (nextBtn) nextBtn.style.display = hasMultiple ? 'flex' : 'none';
+  if (counter) {
+    counter.style.display = hasMultiple ? 'block' : 'none';
+    counter.innerText = (currentModalIndex + 1) + ' / ' + currentModalImages.length;
+  }
+  lb.style.display = 'flex';
+}
+
+function changeLightboxImage(step) {
+  if (!currentModalImages || currentModalImages.length <= 1) return;
+  changeModalImage(step);
+  document.getElementById('lightbox-full-img').src = currentModalImages[currentModalIndex];
+  const counter = document.getElementById('lightbox-counter');
+  if (counter) counter.innerText = (currentModalIndex + 1) + ' / ' + currentModalImages.length;
+}
+
+function closeImageLightbox(event, forceClose) {
+  if (forceClose || event.target.id === 'image-lightbox') {
+    const lb = document.getElementById('image-lightbox');
+    if (lb) lb.style.display = 'none';
+  }
+}
+
+document.addEventListener('keydown', function(e) {
+  const lb = document.getElementById('image-lightbox');
+  if (!lb || lb.style.display !== 'flex') return;
+  if (e.key === 'Escape') closeImageLightbox(e, true);
+  if (e.key === 'ArrowLeft') changeLightboxImage(-1);
+  if (e.key === 'ArrowRight') changeLightboxImage(1);
+});
 
 
 function changeModalQty(step) {
@@ -894,7 +936,6 @@ async function submitProductReview() {
   renderModalReviews(product);
   renderProducts(currentCategory);
   showToast('✅ Thank you! Your review has been posted.');
-  // Refresh from the cloud right away so the review shows its saved version.
   syncFromGoogleSheets(() => {
     const fresh = products.find(p => p.id === activeModalProductId);
     if (fresh) renderModalReviews(fresh);
@@ -942,13 +983,10 @@ function calculateEarnedPoints(paidAmount) {
   return Math.floor(amt / 100) * POINTS_PER_100_RUPEES;
 }
 
-// Rupees a points balance is worth (5 points = ₹1, whole rupees only).
 function pointsToRupees(points) {
   return Math.floor((Number(points) || 0) / POINTS_PER_RUPEE);
 }
 
-// Points that can be used on a bill: never more than the balance, never more than the bill,
-// and always a multiple of 5 so the discount is a whole number of rupees.
 function redeemablePointsFor(available, subtotal) {
   const balance = Math.max(0, Number(available) || 0);
   const cap = Math.floor(Math.max(0, Number(subtotal) || 0) * POINTS_PER_RUPEE);
@@ -1042,52 +1080,257 @@ async function lookupCustomerDashboard() {
     if (button) button.disabled = false;
   }
 }
+let posSelectedCategory = 'all';
+let posPriceManuallyEdited = false;
+let posSuggestionIndex = -1;
+let currentPosMatches = [];
 
+function setPosCategoryFilter(category, btnEl) {
+  posSelectedCategory = category;
+  document.querySelectorAll('.pos-cat-pill').forEach(b => b.classList.remove('active'));
+  if (btnEl) btnEl.classList.add('active');
+  posSuggestionIndex = -1;
+  onPosItemInput();
+  openPosSuggestions();
+  document.getElementById('pos-item-name')?.focus();
+}
+
+function normalizeSearchStr(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parsePosSearchInput(rawText) {
+  let text = String(rawText || '').trim();
+  let parsedQty = null;
+
+  const trailingMatch = text.match(/^(.*?)\s*(?:x|\*)\s*(\d+)$/i);
+  if (trailingMatch && trailingMatch[1].trim()) {
+    text = trailingMatch[1].trim();
+    parsedQty = Math.max(1, parseInt(trailingMatch[2], 10));
+  } else {
+    const leadingMatch = text.match(/^(\d+)\s*(?:x|\*)\s*(.+)$/i);
+    if (leadingMatch && leadingMatch[2].trim()) {
+      parsedQty = Math.max(1, parseInt(leadingMatch[1], 10));
+      text = leadingMatch[2].trim();
+    }
+  }
+  return { query: text, qty: parsedQty };
+}
+
+function getFilteredPosCatalog(query) {
+  const pool = posSelectedCategory === 'all'
+    ? products
+    : products.filter(p => String(p.category || '').toLowerCase() === posSelectedCategory);
+
+  const q = normalizeSearchStr(query);
+  if (!q) {
+    return pool.slice().sort((a, b) => Number(Boolean(a.outOfStock)) - Number(Boolean(b.outOfStock)) || a.name.localeCompare(b.name));
+  }
+
+  const scored = [];
+  pool.forEach(p => {
+    const nameNorm = normalizeSearchStr(p.name);
+    const descNorm = normalizeSearchStr(p.desc);
+    const priceStr = String(p.price || '');
+    let score = 0;
+
+    if (nameNorm === q) score = 100;
+    else if (nameNorm.startsWith(q)) score = 85;
+    else if (nameNorm.split(' ').some(w => w.startsWith(q))) score = 70;
+    else if (nameNorm.includes(q)) score = 55;
+    else if (descNorm.includes(q)) score = 35;
+    else if (priceStr === q) score = 25;
+
+    if (score > 0) {
+      if (!p.outOfStock) score += 5;
+      scored.push({ product: p, score: score });
+    }
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.product.name.localeCompare(b.product.name));
+  return scored.map(s => s.product);
+}
 
 function populatePosCatalogDropdown() {
-  const datalist = document.getElementById('pos-catalog-datalist');
-  if (!datalist) return;
-  datalist.innerHTML = '';
-  products.forEach(p => {
-    const opt = document.createElement('option');
-    opt.value = p.name + ' — ₹' + p.price;
-    datalist.appendChild(opt);
-  });
   checkPosCustomerPoints();
   renderPosItems();
 }
 
-function autoFillPosPrice() {
-  const inputVal = document.getElementById('pos-item-name').value.trim();
-  const match = products.find(p =>
-    (p.name + ' — ₹' + p.price).toLowerCase() === inputVal.toLowerCase() ||
-    p.name.toLowerCase() === inputVal.toLowerCase()
-  );
-  if (match) {
-    document.getElementById('pos-item-name').value = match.name;
-    document.getElementById('pos-item-price').value = match.price;
+function openPosSuggestions() {
+  const box = document.getElementById('pos-suggestions-box');
+  const nameInput = document.getElementById('pos-item-name');
+  if (!box || !nameInput) return;
+
+  const { query } = parsePosSearchInput(nameInput.value);
+  currentPosMatches = getFilteredPosCatalog(query);
+
+  if (currentPosMatches.length === 0) {
+    box.style.display = 'none';
+    return;
+  }
+
+  box.innerHTML = currentPosMatches.slice(0, 12).map((p, idx) => {
+    const isSelected = idx === posSuggestionIndex;
+    const bg = isSelected ? '#e0f2fe' : '#ffffff';
+    const stockTag = p.outOfStock
+      ? '<span style="font-size:0.72rem; background:#fee2e2; color:#b91c1c; padding:1px 6px; border-radius:999px; margin-left:6px;">Out of stock</span>'
+      : '';
+    return '<div onmousedown="selectPosSuggestion(' + idx + ')" style="padding:0.6rem 0.85rem; cursor:pointer; background:' + bg + '; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center;">' +
+      '<div><strong style="color:#0f172a; font-size:0.9rem;">' + escapeHtml(p.name) + '</strong>' + stockTag +
+      '<div style="font-size:0.75rem; color:#64748b; text-transform:capitalize;">' + escapeHtml(p.category) + '</div></div>' +
+      '<strong style="color:#0284c7; font-size:0.95rem;">₹' + Number(p.price) + '</strong>' +
+    '</div>';
+  }).join('');
+
+  box.style.display = 'block';
+}
+function closePosSuggestions() {
+  const box = document.getElementById('pos-suggestions-box');
+  if (box) box.style.display = 'none';
+  posSuggestionIndex = -1;
+}
+
+function selectPosSuggestion(idx) {
+  const item = currentPosMatches[idx];
+  if (!item) return;
+
+  const nameInput = document.getElementById('pos-item-name');
+  const priceInput = document.getElementById('pos-item-price');
+  const qtyInput = document.getElementById('pos-item-qty');
+
+  const { qty } = parsePosSearchInput(nameInput.value);
+  if (qty !== null && qtyInput) qtyInput.value = qty;
+
+  nameInput.value = item.name;
+  if (!posPriceManuallyEdited && priceInput) {
+    priceInput.value = item.price;
+  }
+
+  closePosSuggestions();
+  updatePosMatchHint([item], item.name);
+  priceInput.focus();
+  priceInput.select();
+}
+
+function markPosPriceManual() {
+  const priceInput = document.getElementById('pos-item-price');
+  posPriceManuallyEdited = Boolean(priceInput && priceInput.value.trim() !== '');
+  updatePosMatchHint();
+}
+
+function onPosItemInput() {
+  const nameInput = document.getElementById('pos-item-name');
+  const priceInput = document.getElementById('pos-item-price');
+  const qtyInput = document.getElementById('pos-item-qty');
+  if (!nameInput) return;
+
+  posSuggestionIndex = -1;
+  const { query, qty } = parsePosSearchInput(nameInput.value);
+  if (qty !== null && qtyInput) qtyInput.value = qty;
+
+  const matches = query ? getFilteredPosCatalog(query) : [];
+  if (matches.length > 0 && !posPriceManuallyEdited && priceInput) {
+    priceInput.value = matches[0].price;
+  } else if (matches.length === 0 && !posPriceManuallyEdited && priceInput) {
+    priceInput.value = '';
+  }
+
+  openPosSuggestions();
+  updatePosMatchHint(matches, query);
+}
+
+function updatePosMatchHint(precomputedMatches, precomputedQuery) {
+  const hintEl = document.getElementById('pos-match-hint');
+  const nameInput = document.getElementById('pos-item-name');
+  const priceInput = document.getElementById('pos-item-price');
+  if (!hintEl || !nameInput) return;
+
+  const parsed = precomputedQuery !== undefined
+    ? { query: precomputedQuery }
+    : parsePosSearchInput(nameInput.value);
+
+  if (!parsed.query) {
+    hintEl.innerText = '';
+    return;
+  }
+
+  const matches = precomputedMatches || getFilteredPosCatalog(parsed.query);
+  const typedPrice = Number(priceInput?.value);
+
+  if (matches.length === 0) {
+    hintEl.style.color = '#64748b';
+    hintEl.innerText = typedPrice > 0
+      ? 'Custom item: "' + parsed.query + '" @ ₹' + typedPrice + ' (this bill only)'
+      : 'No catalog match — enter a Rate (₹) to add as a custom line.';
+    return;
+  }
+
+  const top = matches[0];
+  const isOverridden = posPriceManuallyEdited && typedPrice > 0 && typedPrice !== Number(top.price);
+
+  if (isOverridden) {
+    hintEl.style.color = '#d97706';
+    hintEl.innerText = '✏️ Match: ' + top.name + ' (Catalog ₹' + top.price + ' → Overridden to ₹' + typedPrice + ' for this bill only)';
+  } else {
+    hintEl.style.color = '#0284c7';
+    hintEl.innerText = '✓ Match: ' + top.name + ' — ₹' + top.price + ' (Change Rate box to override for this customer)';
   }
 }
 
 function handlePosKey(event, field) {
-  if (event.key !== 'Enter') return;
-  event.preventDefault();
-  if (field === 'name') {
-    autoFillPosPrice();
-    const priceVal = document.getElementById('pos-item-price').value;
-    if (priceVal) {
-      document.getElementById('pos-item-qty').focus();
-      document.getElementById('pos-item-qty').select();
-    } else {
-      document.getElementById('pos-item-price').focus();
+  const box = document.getElementById('pos-suggestions-box');
+  const isDropdownOpen = box && box.style.display === 'block' && currentPosMatches.length > 0;
+
+  if (field === 'name' && isDropdownOpen) {
+    const visibleCount = Math.min(12, currentPosMatches.length);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      posSuggestionIndex = (posSuggestionIndex + 1) % visibleCount;
+      openPosSuggestions();
+      return;
     }
-  } else if (field === 'price') {
-    document.getElementById('pos-item-qty').focus();
-    document.getElementById('pos-item-qty').select();
-  } else if (field === 'qty') {
-    addPosItem();
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      posSuggestionIndex = (posSuggestionIndex - 1 + visibleCount) % visibleCount;
+      openPosSuggestions();
+      return;
+    }
+    if (event.key === 'Escape') {
+      closePosSuggestions();
+      return;
+    }
+    if (event.key === 'Enter' && posSuggestionIndex >= 0) {
+      event.preventDefault();
+      selectPosSuggestion(posSuggestionIndex);
+      return;
+    }
   }
+
+  if (event.key !== 'Enter' || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  closePosSuggestions();
+  addPosItem();
 }
+
+document.addEventListener('click', function(e) {
+  if (!e.target.closest('#pos-item-name') && !e.target.closest('#pos-suggestions-box')) {
+    closePosSuggestions();
+  }
+});
+
+document.addEventListener('keydown', function(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    const posPage = document.getElementById('admin-pos-page');
+    if (isAdmin && posPage && posPage.style.display === 'block') {
+      e.preventDefault();
+      generateManualPosBill();
+    }
+  }
+});
 
 function quickAddPosChip(itemName, itemPrice) {
   const existing = posItems.find(i => i.name === itemName && i.price === itemPrice);
@@ -1114,27 +1357,44 @@ function checkPosCustomerPoints() {
 }
 
 function addPosItem() {
-  autoFillPosPrice();
-  const name = document.getElementById('pos-item-name').value.trim();
-  const price = Number(document.getElementById('pos-item-price').value);
-  const qty = Number(document.getElementById('pos-item-qty').value) || 1;
+  const nameInput = document.getElementById('pos-item-name');
+  const priceInput = document.getElementById('pos-item-price');
+  const qtyInput = document.getElementById('pos-item-qty');
 
-  if (!name || price <= 0) {
-    alert('Enter a valid item name and rate.');
+  const rawText = nameInput.value.trim();
+  const { query, qty: parsedQty } = parsePosSearchInput(rawText);
+  const matches = getFilteredPosCatalog(query);
+  const finalName = matches.length > 0 ? matches[0].name : query;
+  const typedPrice = Number(priceInput.value);
+  const finalPrice = (priceInput.value.trim() !== '' && typedPrice > 0)
+    ? typedPrice
+    : (matches.length > 0 ? Number(matches[0].price) : 0);
+
+  const finalQty = parsedQty !== null
+    ? parsedQty
+    : (Math.max(1, Math.floor(Number(qtyInput.value))) || 1);
+
+  if (!finalName || finalPrice <= 0) {
+    const suggestions = products.slice(0, 3).map(p => p.name + ' (₹' + p.price + ')').join(', ');
+    alert('Please enter a valid item name and rate (₹).' + (suggestions ? '\nCatalog examples: ' + suggestions : ''));
     return;
   }
 
-  const existing = posItems.find(i => i.name.toLowerCase() === name.toLowerCase() && i.price === price);
+  const existing = posItems.find(i => i.name.toLowerCase() === finalName.toLowerCase() && i.price === finalPrice);
   if (existing) {
-    existing.qty += qty;
+    existing.qty += finalQty;
   } else {
-    posItems.push({ name: name, price: price, qty: qty });
+    posItems.push({ name: finalName, price: finalPrice, qty: finalQty });
   }
 
-  document.getElementById('pos-item-name').value = '';
-  document.getElementById('pos-item-price').value = '';
-  document.getElementById('pos-item-qty').value = 1;
-  document.getElementById('pos-item-name').focus();
+  posPriceManuallyEdited = false;
+  nameInput.value = '';
+  priceInput.value = '';
+  qtyInput.value = 1;
+  const hintEl = document.getElementById('pos-match-hint');
+  if (hintEl) hintEl.innerText = '';
+  closePosSuggestions();
+  nameInput.focus();
   renderPosItems();
 }
 
@@ -1142,7 +1402,6 @@ function removePosItem(idx) {
   posItems.splice(idx, 1);
   renderPosItems();
 }
-
 function renderPosItems() {
   const list = document.getElementById('pos-items-list');
   if (!list) return;
@@ -1152,10 +1411,17 @@ function renderPosItems() {
   posItems.forEach((item, idx) => {
     const sub = item.price * item.qty;
     subtotal += sub;
+
+    const catalogItem = products.find(p => p.name.toLowerCase() === item.name.toLowerCase());
+    const overrideTag = (catalogItem && Number(catalogItem.price) !== Number(item.price))
+      ? ' <span style="font-size:0.75rem; background:#fef3c7; color:#b45309; padding:1px 6px; border-radius:6px; font-weight:700;">Special Rate (Catalog ₹' + catalogItem.price + ')</span>'
+      : '';
+
     const row = document.createElement('div');
     row.className = 'cart-item';
     row.innerHTML =
-      '<div><strong>' + escapeHtml(item.name) + '</strong> <small style="color:#64748b;">(₹' + item.price + ' x ' + item.qty + ')</small></div>' +
+      '<div><strong>' + escapeHtml(item.name) + '</strong>' + overrideTag +
+      ' <small style="color:#64748b;">(₹' + item.price + ' x ' + item.qty + ')</small></div>' +
       '<div><strong>₹' + sub + '</strong> <button type="button" class="logout-btn" style="padding:2px 8px; margin-left:6px;" onclick="removePosItem(' + idx + ')">✕</button></div>';
     list.appendChild(row);
   });
@@ -1210,9 +1476,12 @@ function generateManualPosBill() {
   const saved = saveOrderToHistory('Counter POS Bill', name, phone || 'Walk-in', posItems, netTotal, true, pointsEarned, pointsRedeemed);
 
   posItems = [];
+  posPriceManuallyEdited = false;
   document.getElementById('pos-cust-name').value = '';
   document.getElementById('pos-cust-phone').value = '';
   document.getElementById('pos-redeem-toggle').checked = false;
+  const hintEl = document.getElementById('pos-match-hint');
+  if (hintEl) hintEl.innerText = '';
   checkPosCustomerPoints();
   renderPosItems();
 
@@ -1250,7 +1519,6 @@ function saveOrderToHistory(type, customerName, customerPhone, itemsArray, total
 
   return record;
 }
-
 
 function verifyAndMarkPaid(billNo) {
   if (!isAdmin) return;
@@ -1518,7 +1786,6 @@ function renderBasket() {
   totalEl.innerText = '₹' + total;
   updateWhatsAppLink();
 }
-
 function buildWhatsAppOrderMessage(custName, custPhone, billNo, pin) {
   let message = "Hello Happy Basket! 🧺\n";
   if (billNo && pin) message += "*Order Ref:* " + billNo + " | *Pickup PIN:* " + pin + "\n";
@@ -1539,7 +1806,7 @@ function updateWhatsAppLink() {
   const link = document.getElementById('whatsapp-link');
   if (!link) return;
   const msg = buildWhatsAppOrderMessage(document.getElementById('cust-name').value.trim(), document.getElementById('cust-phone').value.trim(), null, null);
-  link.href = ["https://wa", "me/" + SHOP_WHATSAPP + "?text=" + encodeURIComponent(msg)].join(".");
+  link.href = 'https://wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
 }
 
 function validateOrder() {
@@ -1562,7 +1829,7 @@ function validateOrder() {
   const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
   const saved = saveOrderToHistory('WhatsApp Pickup', custName, custPhone, cart, total, false, 0, 0);
   const msg = buildWhatsAppOrderMessage(custName, custPhone, saved.billNo, saved.pin);
-  const waUrl = ["https://wa", "me/" + SHOP_WHATSAPP + "?text=" + encodeURIComponent(msg)].join(".");
+  const waUrl = 'https://wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
 
   cart = [];
   updateBasketCount();
@@ -1580,6 +1847,36 @@ function updatePrintFileList() {
   const files = Array.from(input.files);
   summary.innerText = files.length === 0 ? 'No files selected yet.' : '✅ ' + files.length + ' file(s) ready: ' + files.map(f => f.name).join(', ');
 }
+
+function handleCameraCapture(cameraInputId, targetInputId, onUpdateFn) {
+  const camInput = document.getElementById(cameraInputId);
+  const targetInput = document.getElementById(targetInputId);
+  if (!camInput || !targetInput || !camInput.files || camInput.files.length === 0) return;
+
+  const dt = new DataTransfer();
+  Array.from(targetInput.files || []).forEach(f => dt.items.add(f));
+  Array.from(camInput.files).forEach(f => {
+    const stampedName = f.name === 'image.jpg'
+      ? 'photo-' + Date.now() + '.jpg'
+      : f.name;
+    dt.items.add(new File([f], stampedName, { type: f.type || 'image/jpeg' }));
+  });
+
+  targetInput.files = dt.files;
+  camInput.value = '';
+  if (typeof onUpdateFn === 'function') onUpdateFn();
+}
+
+function updateAdminPhotoPreview() {
+  const input = document.getElementById('prod-image');
+  const summary = document.getElementById('prod-photo-summary');
+  if (!input || !summary) return;
+  const count = input.files ? input.files.length : 0;
+  summary.innerText = count === 0
+    ? 'No photos selected yet.'
+    : '✅ ' + count + ' photo(s) ready to upload.';
+}
+
 
 function sendPrintOrder() {
   const name = document.getElementById('print-cust-name').value.trim();
@@ -1603,7 +1900,7 @@ function sendPrintOrder() {
   if (notes) msg += "*Notes:* " + notes + "\n";
 
   alert("Opening WhatsApp! Your Pickup PIN is " + saved.pin + ". Remember to tap the 📎 Attach icon inside WhatsApp to send your files.");
-  window.location.href = ["https://wa", "me/" + SHOP_WHATSAPP + "?text=" + encodeURIComponent(msg)].join(".");
+  window.location.href = 'https://wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
 }
 
 renderProducts('all');
