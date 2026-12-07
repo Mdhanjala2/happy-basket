@@ -1524,7 +1524,7 @@ function generateManualPosBill() {
   populateReceiptModal(saved);
 }
 
-function saveOrderToHistory(type, customerName, customerPhone, itemsArray, totalAmount, isVerifiedPaid, ptsEarned, ptsRedeemed) {
+function saveOrderToHistory(type, customerName, customerPhone, itemsArray, totalAmount, isVerifiedPaid, ptsEarned, ptsRedeemed,printfiles = []) {
   const billNo = '#HB-' + secureRandomToken(8);
   const pickupPin = secureRandomDigits(6);
   const now = new Date();
@@ -1550,7 +1550,7 @@ function saveOrderToHistory(type, customerName, customerPhone, itemsArray, total
   if (isAdmin && sessionAdminKey) {
     syncAdminStateToGoogleSheets();
   } else {
-    pushNewCustomerOrderToSheet(record);
+     pushNewCustomerOrderToSheet({ ...record, _printFiles: printFiles });
   }
 
   return record;
@@ -1959,15 +1959,10 @@ async function sendPrintOrder() {
     }
   }
 
-  const saved = saveOrderToHistory('Printout', name, phone, [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }], 0, false, 0, 0);
+   const saved = saveOrderToHistory('Printout', name, phone, [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }], 0, false, 0, 0, encodedFiles);
   if (encodedFiles.length > 0) {
-    const queued = unsentOrders.find(o => o.billNo === saved.billNo);
-    if (queued) {
-      queued._printFiles = encodedFiles;
-      localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
-      await flushUnsentOrders();
-      await syncFromGoogleSheets();
-    }
+    await flushUnsentOrders();
+    await syncFromGoogleSheets();
   }
 
   let msg = "Hello Happy Basket!\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
