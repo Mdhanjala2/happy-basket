@@ -327,11 +327,30 @@
         <div id="pos-items-list" style="margin-top:0.8rem;"></div>
       </div>
 
-      <div class="pos-summary-box">
+           <div class="pos-summary-box">
         <div class="pos-sum-row">
           <span>Subtotal:</span>
           <strong id="pos-subtotal">₹0</strong>
         </div>
+
+        <div class="pos-sum-row">
+          <label for="pos-discount-percent" style="font-weight:700; color:#0f172a;">
+            🏷 Bill Discount:
+          </label>
+          <select id="pos-discount-percent" onchange="renderPosItems()" style="padding:0.35rem 0.65rem; border-radius:8px; border:1.5px solid #cbd5e1; font-weight:700; background:#fff;">
+            <option value="0">No Discount (0%)</option>
+            <option value="5">5% Off</option>
+            <option value="10">10% Off</option>
+            <option value="15">15% Off</option>
+            <option value="20">20% Off</option>
+          </select>
+        </div>
+
+        <div id="pos-percent-discount-row" class="pos-sum-row" style="display:none; color:#16a34a;">
+          <span id="pos-percent-discount-label">Discount (0%):</span>
+          <strong id="pos-percent-discount-val">- ₹0</strong>
+        </div>
+
         <div class="pos-sum-row">
           <label style="cursor:pointer; display:flex; align-items:center; gap:0.5rem; font-weight:700; color:#db2777;">
             <input type="checkbox" id="pos-redeem-toggle" onchange="renderPosItems()" />
@@ -339,10 +358,12 @@
           </label>
           <strong id="pos-discount-val" style="color:#16a34a;">- ₹0</strong>
         </div>
+
         <div class="pos-sum-row" style="font-size:1.15rem; border-top:1px dashed #cbd5e1; padding-top:0.5rem;">
           <span>Final Net Payable:</span>
           <strong id="pos-net-total" style="color:#0284c7;">₹0</strong>
         </div>
+
         <div class="pos-sum-row" style="font-size:0.88rem; color:#15803d;">
           <span>New Points Customer Will Earn:</span>
           <strong id="pos-points-earned">0 Pts (₹100+ required for 20 Pts)</strong>
