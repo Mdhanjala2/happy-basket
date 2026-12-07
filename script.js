@@ -2078,6 +2078,14 @@ async function sendPrintOrder() {
 renderProducts('all');
 applyStoreTimings();
 syncFromGoogleSheets();
+
+if (adminSyncTimer) clearInterval(adminSyncTimer);
+adminSyncTimer = setInterval(() => {
+  if (isAdmin && sessionAdminKey) {
+    syncFromGoogleSheets(null, { force: true });
+  }
+}, 5000);
+
 let selectedPrintPhotoKeys = new Set();
 
 function getAllCustomerPrintPhotos() {
@@ -2133,12 +2141,14 @@ function renderPrintPhotosGallery() {
         '&sz=w1000&t=' +
         Date.now()
       : item.url;
-
     const previewHtml = isPdf
       ? '<div style="height:150px; background:#f1f5f9; border-radius:12px; display:flex; align-items:center; justify-content:center; font-weight:800; color:#0284c7; margin-bottom:0.6rem;">📄 PDF DOCUMENT</div>'
-      : '<img src="' + escapeHtml(thumbUrl) + '" alt="' + escapeHtml(item.name) + '" style="width:100%; height:150px; object-fit:cover; border-radius:12px; margin-bottom:0.6rem; background:#f1f5f9;" />';
+      : '<img src="' + escapeHtml(thumbUrl) +
+        '" alt="' + escapeHtml(item.name) +
+        '" referrerpolicy="no-referrer" ' +
+        'style="width:100%;height:150px;object-fit:cover;border-radius:12px;margin-bottom:0.6rem;background:#f1f5f9;" />';
 
-    return '<div class="card" style="padding:0.85rem; border:' + (isChecked ? '2px solid #db2777' : '1px solid rgba(15,23,42,0.08)') + ';">' +
+        return '<div class="card" style="padding:0.85rem; border:' + (isChecked ? '2px solid #db2777' : '1px solid rgba(15,23,42,0.08)') + ';">' +
       '<label style="display:flex; align-items:center; gap:0.45rem; font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:0.5rem; cursor:pointer;">' +
         '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onchange="toggleSinglePrintPhoto(\'' + safeKey + '\', this.checked)" /> Select to Delete' +
       '</label>' +
