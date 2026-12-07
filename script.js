@@ -129,76 +129,89 @@ async function syncFromGoogleSheets(onComplete, options = {}) {
   if (!GOOGLE_SHEET_URL) return;
   const adminNow = Boolean(isAdmin && sessionAdminKey);
   const now = Date.now();
+
+  if (syncInFlight) {
+    await syncInFlight;
+    if (typeof onComplete === 'function') onComplete();
+    return;
+  }
+
   if (!options.force && adminNow === lastSyncWasAdmin && now - lastSyncAt < SYNC_MIN_INTERVAL_MS) {
     if (typeof onComplete === 'function') onComplete();
     return;
   }
+
   lastSyncAt = now;
   lastSyncWasAdmin = adminNow;
 
-  try {
-    const publicReq = fetch(GOOGLE_SHEET_URL + '?t=' + now).then(r => r.json());
-    const adminReq = adminNow
-      ? fetch(GOOGLE_SHEET_URL, {
-          method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'getAdminData', adminKey: sessionAdminKey })
-        }).then(r => r.json()).catch(() => null)
-      : Promise.resolve(null);
-    const [data, adminData] = await Promise.all([publicReq, adminReq]);
+  syncInFlight = (async () => {
+    try {
+      const publicReq = fetch(GOOGLE_SHEET_URL + '?t=' + now).then(r => r.json());
+      const adminReq = adminNow
+        ? fetch(GOOGLE_SHEET_URL, {
+            method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'getAdminData', adminKey: sessionAdminKey })
+          }).then(r => r.json()).catch(() => null)
+        : Promise.resolve(null);
+      const [data, adminData] = await Promise.all([publicReq, adminReq]);
 
-    if (data && data.status === 'ok') {
-      if (Array.isArray(data.products) && data.productsInitialized === true) {
-        if (productsDirty && adminNow) {
+      if (data && data.status === 'ok') {
+        if (Array.isArray(data.products) && data.productsInitialized === true) {
+          if (productsDirty && adminNow) {
+            await persistProductsToGoogleSheets({ silent: true });
+          } else if (productSavesPending === 0 && !productsDirty) {
+            products = data.products;
+            localStorage.setItem('happyBasketProducts', JSON.stringify(products));
+            renderProducts(currentCategory);
+            if (document.getElementById('admin-pos-page')?.style.display === 'block') populatePosCatalogDropdown();
+          }
+        } else if (Array.isArray(data.products) && data.productsInitialized !== true && adminNow && products.length > 0) {
           await persistProductsToGoogleSheets({ silent: true });
-        } else if (productSavesPending === 0 && !productsDirty) {
-          products = data.products;
-          localStorage.setItem('happyBasketProducts', JSON.stringify(products));
-          renderProducts(currentCategory);
-          if (document.getElementById('admin-pos-page')?.style.display === 'block') populatePosCatalogDropdown();
         }
-      } else if (Array.isArray(data.products) && data.productsInitialized !== true && adminNow && products.length > 0) {
-        await persistProductsToGoogleSheets({ silent: true });
+
+        if (data.settings && typeof data.settings === 'object') {
+          const validOpen = /^\d{2}:\d{2}$/.test(String(data.settings.openTime || '')) ? data.settings.openTime : '10:00';
+          const validClose = /^\d{2}:\d{2}$/.test(String(data.settings.closeTime || '')) ? data.settings.closeTime : '21:30';
+          storeSettings = { openTime: validOpen, closeTime: validClose, forceClosed: data.settings.forceClosed || 'auto' };
+          localStorage.setItem('happyBasketSettings', JSON.stringify(storeSettings));
+          applyStoreTimings();
+        }
       }
 
-      if (data.settings && typeof data.settings === 'object') {
-        const validOpen = /^\d{2}:\d{2}$/.test(String(data.settings.openTime || '')) ? data.settings.openTime : '10:00';
-        const validClose = /^\d{2}:\d{2}$/.test(String(data.settings.closeTime || '')) ? data.settings.closeTime : '21:30';
-        storeSettings = { openTime: validOpen, closeTime: validClose, forceClosed: data.settings.forceClosed || 'auto' };
-        localStorage.setItem('happyBasketSettings', JSON.stringify(storeSettings));
-        applyStoreTimings();
+      if (adminNow && adminData && adminData.status === 'ok') {
+        let needsLegacyMigration = false;
+        if (Array.isArray(adminData.orders)) {
+          const pendingSet = new Set(pendingDeleteBillNos);
+          const cloudMap = new Map(adminData.orders.map(o => [o.billNo, o]));
+          const localOnly = orderHistory.filter(o => !cloudMap.has(o.billNo));
+          orderHistory = [...localOnly, ...adminData.orders.filter(o => !pendingSet.has(o.billNo))];
+          localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+          if (localOnly.length) needsLegacyMigration = true;
+        }
+        if (adminData.points && typeof adminData.points === 'object') {
+          const cloudPoints = adminData.points;
+          if (Object.keys(customerPointsMap).some(phone => !Object.prototype.hasOwnProperty.call(cloudPoints, phone))) needsLegacyMigration = true;
+          customerPointsMap = { ...customerPointsMap, ...cloudPoints };
+          localStorage.setItem('happyBasketPoints', JSON.stringify(customerPointsMap));
+        }
+        if (needsLegacyMigration) syncAdminStateToGoogleSheets();
+        if (document.getElementById('order-history-page')?.style.display === 'block') renderOrderHistory();
+        if (document.getElementById('print-photos-page')?.style.display === 'block') renderPrintPhotosGallery();
+        if (document.getElementById('admin-pos-page')?.style.display === 'block') checkPosCustomerPoints();
       }
+
+      flushUnsentOrders();
+    } catch (err) {
+      lastSyncAt = 0;
+      console.warn('Offline or Google Sheet sync delayed:', err);
+    } finally {
+      syncInFlight = null;
     }
+  })();
 
-    if (adminNow && adminData && adminData.status === 'ok') {
-      let needsLegacyMigration = false;
-      if (Array.isArray(adminData.orders)) {
-        const pendingSet = new Set(pendingDeleteBillNos);
-        const cloudMap = new Map(adminData.orders.map(o => [o.billNo, o]));
-        const localOnly = orderHistory.filter(o => !cloudMap.has(o.billNo));
-        orderHistory = [...localOnly, ...adminData.orders.filter(o => !pendingSet.has(o.billNo))];
-        localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
-        if (localOnly.length) needsLegacyMigration = true;
-      }
-      if (adminData.points && typeof adminData.points === 'object') {
-        const cloudPoints = adminData.points;
-        if (Object.keys(customerPointsMap).some(phone => !Object.prototype.hasOwnProperty.call(cloudPoints, phone))) needsLegacyMigration = true;
-        customerPointsMap = { ...customerPointsMap, ...cloudPoints };
-        localStorage.setItem('happyBasketPoints', JSON.stringify(customerPointsMap));
-      }
-      if (needsLegacyMigration) syncAdminStateToGoogleSheets();
-      if (document.getElementById('order-history-page')?.style.display === 'block') renderOrderHistory();
-           if (document.getElementById('print-photos-page')?.style.display === 'block') renderPrintPhotosGallery();
-      if (document.getElementById('admin-pos-page')?.style.display === 'block') checkPosCustomerPoints();
-    }
-
-    flushUnsentOrders();
-    if (typeof onComplete === 'function') onComplete();
-  } catch (err) {
-    lastSyncAt = 0;
-    console.warn('Offline or Google Sheet sync delayed:', err);
-  }
+  await syncInFlight;
+  if (typeof onComplete === 'function') onComplete();
 }
-
 async function persistProductsToGoogleSheets(options = {}) {
   if (!GOOGLE_SHEET_URL || !isAdmin || !sessionAdminKey) {
     if (!options.silent) alert('Please log in as admin before syncing products.');
