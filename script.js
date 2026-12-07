@@ -1974,8 +1974,123 @@ async function sendPrintOrder() {
   if (notes) msg += "*Notes:* " + notes + "\n";
 
   alert("Opening WhatsApp! Your Pickup PIN is " + saved.pin + ".");
-  window.location.href = 'https://wa.me' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
+  window.location.href = 'https://wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
 }
 renderProducts('all');
 applyStoreTimings();
 syncFromGoogleSheets();
+let selectedPrintPhotoKeys = new Set();
+
+function getAllCustomerPrintPhotos() {
+  const list = [];
+  orderHistory.forEach(order => {
+    if (Array.isArray(order.printFiles)) {
+      order.printFiles.forEach((file, idx) => {
+        if (file && file.url) {
+          list.push({
+            key: order.billNo + '::' + (file.id || idx),
+            billNo: order.billNo,
+            customer: order.customer,
+            date: order.date,
+            fileId: file.id || '',
+            name: file.name || ('File ' + (idx + 1)),
+            url: file.url
+          });
+        }
+      });
+    }
+  });
+  return list;
+}
+
+function renderPrintPhotosGallery() {
+  const grid = document.getElementById('print-photos-grid');
+  if (!grid) return;
+
+  const photos = getAllCustomerPrintPhotos();
+  updateSelectedPhotosCount();
+
+  if (photos.length === 0) {
+    grid.innerHTML = '<p style="text-align:center; grid-column:1/-1; color:#64748b; padding:1.5rem;">No pending customer printout photos or files. Drive storage is clear!</p>';
+    return;
+  }
+
+  grid.innerHTML = photos.map(item => {
+    const isChecked = selectedPrintPhotoKeys.has(item.key);
+    const isPdf = /\.pdf$/i.test(item.name);
+    const safeKey = escapeHtml(item.key);
+
+    const previewHtml = isPdf
+      ? '<div style="height:150px; background:#f1f5f9; border-radius:12px; display:flex; align-items:center; justify-content:center; font-weight:800; color:#0284c7; margin-bottom:0.6rem;">📄 PDF DOCUMENT</div>'
+      : '<img src="' + escapeHtml(item.url) + '" alt="' + escapeHtml(item.name) + '" style="width:100%; height:150px; object-fit:cover; border-radius:12px; margin-bottom:0.6rem; background:#f1f5f9;" />';
+
+    return '<div class="card" style="padding:0.85rem; border:' + (isChecked ? '2px solid #db2777' : '1px solid rgba(15,23,42,0.08)') + ';">' +
+      '<label style="display:flex; align-items:center; gap:0.45rem; font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:0.5rem; cursor:pointer;">' +
+        '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onchange="toggleSinglePrintPhoto(\'' + safeKey + '\', this.checked)" /> Select to Delete' +
+      '</label>' +
+      previewHtml +
+      '<div style="font-size:0.85rem; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(item.name) + '</div>' +
+      '<div style="font-size:0.78rem; color:#0284c7; font-weight:700;">' + escapeHtml(item.billNo) + ' • ' + escapeHtml(item.customer) + '</div>' +
+      '<div style="font-size:0.74rem; color:#64748b; margin-bottom:0.6rem;">' + escapeHtml(item.date) + '</div>' +
+      '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener" class="receipt-btn" style="text-align:center; text-decoration:none; padding:0.4rem; font-size:0.82rem;">🔍 Open / Print</a>' +
+    '</div>';
+  }).join('');
+}
+
+function toggleSinglePrintPhoto(key, checked) {
+  if (checked) selectedPrintPhotoKeys.add(key);
+  else selectedPrintPhotoKeys.delete(key);
+  renderPrintPhotosGallery();
+}
+
+function toggleSelectAllPrintPhotos() {
+  const photos = getAllCustomerPrintPhotos();
+  if (photos.length === 0) return;
+  if (selectedPrintPhotoKeys.size === photos.length) {
+    selectedPrintPhotoKeys.clear();
+  } else {
+    photos.forEach(p => selectedPrintPhotoKeys.add(p.key));
+  }
+  renderPrintPhotosGallery();
+}
+
+function updateSelectedPhotosCount() {
+  const btn = document.getElementById('delete-selected-photos-btn');
+  if (btn) btn.innerText = '🗑 Delete Selected (' + selectedPrintPhotoKeys.size + ')';
+}
+
+async function deleteSelectedPrintPhotos() {
+  if (!isAdmin || !sessionAdminKey) return;
+  if (selectedPrintPhotoKeys.size === 0) {
+    alert('Please tick at least one photo or file to delete.');
+    return;
+  }
+  if (!confirm('Permanently delete ' + selectedPrintPhotoKeys.size + ' selected file(s) from Drive? (Customer receipts will remain saved.)')) return;
+
+  const photos = getAllCustomerPrintPhotos().filter(p => selectedPrintPhotoKeys.has(p.key));
+  const fileIds = photos.map(p => p.fileId).filter(Boolean);
+
+  try {
+    const res = await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'deletePrintFiles', adminKey: sessionAdminKey, fileIds: fileIds })
+    });
+    const data = await res.json();
+    if (!data || data.status !== 'deleted') throw new Error('Delete failed');
+
+    const deletedIds = new Set(fileIds);
+    orderHistory.forEach(order => {
+      if (Array.isArray(order.printFiles)) {
+        order.printFiles = order.printFiles.filter(f => !deletedIds.has(f.id));
+      }
+    });
+    selectedPrintPhotoKeys.clear();
+    localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+    syncAdminStateToGoogleSheets();
+    renderPrintPhotosGallery();
+    showToast('🗑 Selected photos deleted (Receipts kept)');
+  } catch (err) {
+    alert('Could not delete selected files. Check your connection.');
+  }
+}
