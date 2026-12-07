@@ -262,10 +262,13 @@ function pushNewCustomerOrderToSheet(orderObj) {
   flushUnsentOrders();
 }
 
+let lastUploadError = '';
+
 async function flushUnsentOrders() {
   if (!GOOGLE_SHEET_URL || unsentOrders.length === 0) return;
   if (flushingOrdersPromise) return flushingOrdersPromise;
 
+  lastUploadError = '';
   flushingOrdersPromise = (async () => {
     try {
       for (const order of unsentOrders.slice()) {
@@ -283,12 +286,18 @@ async function flushUnsentOrders() {
           });
           data = await res.json();
         } catch (err) {
-          console.error('Order/photo upload failed:', err);
+          lastUploadError = 'Network/CORS error reaching Google Apps Script: ' + (err.message || err);
           break;
         }
 
-        if (!data || data.retry) break;
-        if (data.status !== 'saved' && data.status !== 'duplicate') break;
+        if (!data || data.retry) {
+          lastUploadError = (data && data.message) || 'Rate limited — please wait a moment and try again.';
+          break;
+        }
+        if (data.status !== 'saved' && data.status !== 'duplicate') {
+          lastUploadError = (data && data.message) || ('Server returned status: ' + (data && data.status));
+          break;
+        }
 
         unsentOrders = unsentOrders.filter(o => o.billNo !== order.billNo);
         localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
@@ -2102,7 +2111,7 @@ async function sendPrintOrder() {
     progressTimer = null;
 
     if (encodedFiles.length > 0 && unsentOrders.some(o => o.billNo === saved.billNo)) {
-      throw new Error('Photo upload did not complete. Please check your internet connection and try again.');
+     throw new Error(lastUploadError || 'Photo upload did not complete. Please check your internet connection and try again.');
     }
 
     setPrintButtonProgress(submitBtn, 100, 'Uploaded ✓ Opening WhatsApp');
