@@ -2225,6 +2225,25 @@ function renderPrintPhotosGallery() {
   }).join('');
 }
 
+function printSinglePhotoOnly(imgUrl, title) {
+  const win = window.open('', '_blank', 'width=850,height=950');
+  if (!win) {
+    alert('Please allow popups for this site to print photos.');
+    return;
+  }
+  const safeSrc = escapeHtml(imgUrl);
+  const safeTitle = escapeHtml(title || 'Print Photo');
+  win.document.open();
+  win.document.write(
+    '<!DOCTYPE html><html><head><title>' + safeTitle + '</title>' +
+    '<style>@page{margin:10mm;}body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;}img{max-width:100%;max-height:96vh;object-fit:contain;}</style>' +
+    '</head><body>' +
+    '<img src="' + safeSrc + '" referrerpolicy="no-referrer" onload="setTimeout(function(){window.print();window.close();},150);" />' +
+    '</body></html>'
+  );
+  win.document.close();
+}
+
 function openPrintPhotoPreview(imgUrl, title) {
   let modal = document.getElementById('print-photo-modal');
   if (!modal) {
@@ -2243,7 +2262,7 @@ function openPrintPhotoPreview(imgUrl, title) {
       '<div style="background:#f8fafc;border-radius:12px;padding:0.75rem;margin-bottom:0.9rem;max-height:70vh;overflow:auto;">' +
         '<img src="' + escapeHtml(imgUrl) + '" referrerpolicy="no-referrer" style="max-width:100%;max-height:64vh;object-fit:contain;border-radius:8px;" />' +
       '</div>' +
-      '<button type="button" onclick="window.print()" class="whatsapp-order-btn" style="width:100%;padding:0.65rem;font-size:0.95rem;">🖨 Print Photo Now</button>' +
+      '<button type="button" onclick="printSinglePhotoOnly(\'' + escapeHtml(imgUrl) + '\', \'' + escapeHtml(title) + '\')" class="whatsapp-order-btn" style="width:100%;padding:0.65rem;font-size:0.95rem;">🖨 Print Photo Now</button>' +
     '</div>';
   modal.style.display = 'flex';
 }
