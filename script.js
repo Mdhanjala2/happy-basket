@@ -1965,7 +1965,8 @@ async function sendPrintOrder() {
     if (queued) {
       queued._printFiles = encodedFiles;
       localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
-      flushUnsentOrders();
+      await flushUnsentOrders();
+      await syncFromGoogleSheets();
     }
   }
 
