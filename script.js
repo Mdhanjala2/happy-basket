@@ -1524,7 +1524,7 @@ function generateManualPosBill() {
   populateReceiptModal(saved);
 }
 
-function saveOrderToHistory(type, customerName, customerPhone, itemsArray, totalAmount, isVerifiedPaid, ptsEarned, ptsRedeemed,printfiles = []) {
+function saveOrderToHistory(type, customerName, customerPhone, itemsArray, totalAmount, isVerifiedPaid, ptsEarned, ptsRedeemed,printFiles = []) {
   const billNo = '#HB-' + secureRandomToken(8);
   const pickupPin = secureRandomDigits(6);
   const now = new Date();
@@ -1919,12 +1919,37 @@ function updateAdminPhotoPreview() {
     ? 'No photos selected yet.'
     : '✅ ' + count + ' photo(s) ready to upload.';
 }
-
+let isSubmittingPrintOrder = false;
 
 function fileToBase64Obj(file) {
+  if (file.type && file.type.startsWith('image/')) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.onload = function() {
+          const canvas = document.createElement('canvas');
+          const maxDim = 1400;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve({
+            name: file.name.replace(/\.[^.]+$/, '') + '.jpg',
+            dataUrl: canvas.toDataURL('image/jpeg', 0.82)
+          });
+        };
+        img.onerror = () => reject(new Error('Could not process image ' + file.name));
+        img.src = e.target.result;
+      };
+      reader.onerror = () => reject(new Error('Could not read ' + file.name));
+      reader.readAsDataURL(file);
+    });
+  }
+
   return new Promise((resolve, reject) => {
     if (file.size > 5 * 1024 * 1024) {
-      reject(new Error('File "' + file.name + '" is over 5MB. Please send large files directly in WhatsApp.'));
+      reject(new Error('PDF "' + file.name + '" is over 5MB. Please send large PDFs directly inside WhatsApp.'));
       return;
     }
     const reader = new FileReader();
@@ -1935,6 +1960,8 @@ function fileToBase64Obj(file) {
 }
 
 async function sendPrintOrder() {
+  if (isSubmittingPrintOrder) return;
+
   const name = document.getElementById('print-cust-name').value.trim();
   const phone = document.getElementById('print-cust-phone').value.trim();
   if (name.length < 2 || !isValidIndianMobile(phone)) {
@@ -1949,28 +1976,54 @@ async function sendPrintOrder() {
   const copies = Number(document.getElementById('print-copies').value) || 1;
   const notes = document.getElementById('print-notes').value.trim();
 
-  let encodedFiles = [];
-  if (files.length > 0) {
-    try {
+  const submitBtn = document.querySelector('#printing .whatsapp-order-btn');
+  isSubmittingPrintOrder = true;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerText = files.length > 0 ? '⏳ Uploading Photo & Preparing WhatsApp...' : '⏳ Preparing WhatsApp...';
+  }
+
+  try {
+    let encodedFiles = [];
+    if (files.length > 0) {
       encodedFiles = await Promise.all(files.slice(0, 5).map(fileToBase64Obj));
-    } catch (err) {
-      alert(err.message);
-      return;
+    }
+
+    const saved = saveOrderToHistory(
+      'Printout',
+      name,
+      phone,
+      [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }],
+      0,
+      false,
+      0,
+      0,
+      encodedFiles
+    );
+
+    if (encodedFiles.length > 0) {
+      await flushUnsentOrders();
+      if (isAdmin && sessionAdminKey) {
+        await syncFromGoogleSheets(null, { force: true });
+      }
+    }
+
+    let msg = "Hello Happy Basket!\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
+    msg += files.length > 0 ? "*Files (" + files.length + "):* " + files.map(f => f.name).join(', ') + "\n" : "*Files:* Sending in chat\n";
+    if (notes) msg += "*Notes:* " + notes + "\n";
+
+    const waUrl = 'https://' + 'wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
+    alert("Order Confirmed! Pickup PIN: " + saved.pin + "\nTap OK to open WhatsApp.");
+    window.location.assign(waUrl);
+  } catch (err) {
+    alert(err.message || 'Could not process your printout request. Please try again.');
+  } finally {
+    isSubmittingPrintOrder = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerText = '📲 Verify & Send Print Request on WhatsApp';
     }
   }
-
-   const saved = saveOrderToHistory('Printout', name, phone, [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }], 0, false, 0, 0, encodedFiles);
-  if (encodedFiles.length > 0) {
-    await flushUnsentOrders();
-    await syncFromGoogleSheets();
-  }
-
-  let msg = "Hello Happy Basket!\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
-  msg += files.length > 0 ? "*Files (" + files.length + "):* " + files.map(f => f.name).join(', ') + "\n" : "*Files:* Sending in chat\n";
-  if (notes) msg += "*Notes:* " + notes + "\n";
-
-  alert("Opening WhatsApp! Your Pickup PIN is " + saved.pin + ".");
-  window.location.href = 'https://wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
 }
 renderProducts('all');
 applyStoreTimings();
