@@ -63,7 +63,7 @@ let productSavesPending = 0;
 let productsDirty = false;
 const UNSENT_ORDERS_KEY = 'happyBasketUnsentOrders';
 let unsentOrders = JSON.parse(localStorage.getItem(UNSENT_ORDERS_KEY)) || [];
-let flushingOrders = false;
+let flushingOrdersPromise = null;
 
 function purgeCachedCustomerRecords() {
   orderHistory = [];
@@ -263,51 +263,53 @@ function pushNewCustomerOrderToSheet(orderObj) {
 }
 
 async function flushUnsentOrders() {
-  if (!GOOGLE_SHEET_URL || flushingOrders || unsentOrders.length === 0) return;
+  if (!GOOGLE_SHEET_URL || unsentOrders.length === 0) return;
+  if (flushingOrdersPromise) return flushingOrdersPromise;
 
-  flushingOrders = true;
-  try {
-    for (const order of unsentOrders.slice()) {
-      let data;
+  flushingOrdersPromise = (async () => {
+    try {
+      for (const order of unsentOrders.slice()) {
+        let data;
+        try {
+          const res = await fetch(GOOGLE_SHEET_URL, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'newOrder',
+              order,
+              printFiles: order._printFiles || []
+            })
+          });
+          data = await res.json();
+        } catch (err) {
+          console.error('Order/photo upload failed:', err);
+          break;
+        }
 
-      try {
-        const res = await fetch(GOOGLE_SHEET_URL, {
-          method: 'POST',
-          keepalive: true,
-          cache: 'no-store',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'newOrder',
-            order,
-            printFiles: order._printFiles || []
-          })
-        });
-        data = await res.json();
-      } catch (err) {
-        break;
-      }
+        if (!data || data.retry) break;
+        if (data.status !== 'saved' && data.status !== 'duplicate') break;
 
-      if (!data || data.retry) break;
-      if (data.status !== 'saved' && data.status !== 'duplicate') break;
+        unsentOrders = unsentOrders.filter(o => o.billNo !== order.billNo);
+        localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
 
-      unsentOrders = unsentOrders.filter(o => o.billNo !== order.billNo);
-      localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
-
-      if (Array.isArray(data.printFiles)) {
-        const localOrder = orderHistory.find(o => o.billNo === order.billNo);
-        if (localOrder) {
-          localOrder.printFiles = data.printFiles;
-          localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
-
-          if (document.getElementById('print-photos-page')?.style.display === 'block') {
-            renderPrintPhotosGallery();
+        if (Array.isArray(data.printFiles)) {
+          const localOrder = orderHistory.find(o => o.billNo === order.billNo);
+          if (localOrder) {
+            localOrder.printFiles = data.printFiles;
+            localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+            if (document.getElementById('print-photos-page')?.style.display === 'block') {
+              renderPrintPhotosGallery();
+            }
           }
         }
       }
+    } finally {
+      flushingOrdersPromise = null;
     }
-  } finally {
-    flushingOrders = false;
-  }
+  })();
+
+  return flushingOrdersPromise;
 }
 async function syncAdminStateToGoogleSheets() {
   if (!GOOGLE_SHEET_URL || !isAdmin || !sessionAdminKey) return;
@@ -2024,6 +2026,16 @@ function fileToBase64Obj(file) {
   });
 }
 
+function setPrintButtonProgress(btn, pct, labelText) {
+  if (!btn) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  btn.innerHTML =
+    '<span class="wa-progress-wrap">' +
+      '<span class="wa-ring" style="--pct:' + clamped + ';"></span>' +
+      '<span class="wa-ring-pct">' + escapeHtml(labelText) + ' (' + clamped + '%)</span>' +
+    '</span>';
+}
+
 async function sendPrintOrder() {
   if (isSubmittingPrintOrder) return;
 
@@ -2043,16 +2055,35 @@ async function sendPrintOrder() {
 
   const submitBtn = document.querySelector('#printing .whatsapp-order-btn');
   isSubmittingPrintOrder = true;
+  let progressTimer = null;
+  let currentPct = 5;
+
   if (submitBtn) {
     submitBtn.disabled = true;
-    submitBtn.innerText = files.length > 0 ? '⏳ Uploading Photo & Preparing WhatsApp...' : '⏳ Preparing WhatsApp...';
+    setPrintButtonProgress(submitBtn, currentPct, files.length > 0 ? 'Preparing photo' : 'Creating order');
   }
 
   try {
     let encodedFiles = [];
     if (files.length > 0) {
-      encodedFiles = await Promise.all(files.slice(0, 5).map(fileToBase64Obj));
+      const slice = files.slice(0, 5);
+      for (let i = 0; i < slice.length; i++) {
+        currentPct = Math.round(((i + 0.5) / slice.length) * 35);
+        setPrintButtonProgress(submitBtn, currentPct, 'Compressing photo ' + (i + 1) + '/' + slice.length);
+        const encoded = await fileToBase64Obj(slice[i]);
+        encodedFiles.push(encoded);
+      }
     }
+
+    currentPct = 40;
+    setPrintButtonProgress(submitBtn, currentPct, files.length > 0 ? 'Uploading to shop' : 'Saving order');
+
+    progressTimer = setInterval(() => {
+      if (currentPct < 92) {
+        currentPct += currentPct < 70 ? 4 : 1.5;
+        setPrintButtonProgress(submitBtn, currentPct, files.length > 0 ? 'Uploading photo' : 'Saving order');
+      }
+    }, 250);
 
     const saved = saveOrderToHistory(
       'Printout',
@@ -2066,11 +2097,18 @@ async function sendPrintOrder() {
       encodedFiles
     );
 
-    if (encodedFiles.length > 0) {
-      await flushUnsentOrders();
-      if (isAdmin && sessionAdminKey) {
-        await syncFromGoogleSheets(null, { force: true });
-      }
+    await flushUnsentOrders();
+    clearInterval(progressTimer);
+    progressTimer = null;
+
+    if (encodedFiles.length > 0 && unsentOrders.some(o => o.billNo === saved.billNo)) {
+      throw new Error('Photo upload did not complete. Please check your internet connection and try again.');
+    }
+
+    setPrintButtonProgress(submitBtn, 100, 'Uploaded ✓ Opening WhatsApp');
+
+    if (isAdmin && sessionAdminKey) {
+      await syncFromGoogleSheets(null, { force: true });
     }
 
     let msg = "Hello Happy Basket!\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
@@ -2081,8 +2119,10 @@ async function sendPrintOrder() {
     alert("Order Confirmed! Pickup PIN: " + saved.pin + "\nTap OK to open WhatsApp.");
     window.location.assign(waUrl);
   } catch (err) {
+    if (progressTimer) clearInterval(progressTimer);
     alert(err.message || 'Could not process your printout request. Please try again.');
   } finally {
+    if (progressTimer) clearInterval(progressTimer);
     isSubmittingPrintOrder = false;
     if (submitBtn) {
       submitBtn.disabled = false;
