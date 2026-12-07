@@ -257,6 +257,7 @@ async function persistProductsToGoogleSheets(options = {}) {
 
 function pushNewCustomerOrderToSheet(orderObj) {
   if (!GOOGLE_SHEET_URL) return;
+    unsentOrders = unsentOrders.filter(o => o.type !== 'Printout' && o.billNo !== orderObj.billNo);
   unsentOrders.push(orderObj);
   localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
   flushUnsentOrders();
