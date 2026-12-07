@@ -2200,20 +2200,19 @@ function renderPrintPhotosGallery() {
     const isChecked = selectedPrintPhotoKeys.has(item.key);
     const isPdf = /\.pdf$/i.test(item.name);
     const safeKey = escapeHtml(item.key);
-        const thumbUrl = item.fileId
-      ? 'https://' + 'drive.google' + '.com/thumbnail?id=' +
-        encodeURIComponent(item.fileId) +
-        '&sz=w1000&t=' +
-        Date.now()
+    const thumbUrl = item.fileId
+      ? 'https://' + 'drive.google' + '.com/thumbnail?id=' + encodeURIComponent(item.fileId) + '&sz=w1000&t=' + Date.now()
       : item.url;
+
     const previewHtml = isPdf
       ? '<div style="height:150px; background:#f1f5f9; border-radius:12px; display:flex; align-items:center; justify-content:center; font-weight:800; color:#0284c7; margin-bottom:0.6rem;">📄 PDF DOCUMENT</div>'
-      : '<img src="' + escapeHtml(thumbUrl) +
-        '" alt="' + escapeHtml(item.name) +
-        '" referrerpolicy="no-referrer" ' +
-        'style="width:100%;height:150px;object-fit:cover;border-radius:12px;margin-bottom:0.6rem;background:#f1f5f9;" />';
+      : '<img src="' + escapeHtml(thumbUrl) + '" alt="' + escapeHtml(item.name) + '" referrerpolicy="no-referrer" onclick="openPrintPhotoPreview(\'' + escapeHtml(thumbUrl) + '\', \'' + escapeHtml(item.name) + '\')" style="width:100%; height:150px; object-fit:cover; border-radius:12px; margin-bottom:0.6rem; background:#f1f5f9; cursor:pointer;" />';
 
-        return '<div class="card" style="padding:0.85rem; border:' + (isChecked ? '2px solid #db2777' : '1px solid rgba(15,23,42,0.08)') + ';">' +
+    const openBtnHtml = isPdf
+      ? '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener" class="receipt-btn" style="text-align:center; text-decoration:none; padding:0.4rem; font-size:0.82rem;">🔍 Open / Print PDF</a>'
+      : '<button type="button" class="receipt-btn" style="width:100%; padding:0.4rem; font-size:0.82rem; cursor:pointer;" onclick="openPrintPhotoPreview(\'' + escapeHtml(thumbUrl) + '\', \'' + escapeHtml(item.name) + '\')">🔍 View / Print Photo</button>';
+
+    return '<div class="card" style="padding:0.85rem; border:' + (isChecked ? '2px solid #db2777' : '1px solid rgba(15,23,42,0.08)') + ';">' +
       '<label style="display:flex; align-items:center; gap:0.45rem; font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:0.5rem; cursor:pointer;">' +
         '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onchange="toggleSinglePrintPhoto(\'' + safeKey + '\', this.checked)" /> Select to Delete' +
       '</label>' +
@@ -2221,11 +2220,33 @@ function renderPrintPhotosGallery() {
       '<div style="font-size:0.85rem; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(item.name) + '</div>' +
       '<div style="font-size:0.78rem; color:#0284c7; font-weight:700;">' + escapeHtml(item.billNo) + ' • ' + escapeHtml(item.customer) + '</div>' +
       '<div style="font-size:0.74rem; color:#64748b; margin-bottom:0.6rem;">' + escapeHtml(item.date) + '</div>' +
-      '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener" class="receipt-btn" style="text-align:center; text-decoration:none; padding:0.4rem; font-size:0.82rem;">🔍 Open / Print</a>' +
+      openBtnHtml +
     '</div>';
   }).join('');
 }
 
+function openPrintPhotoPreview(imgUrl, title) {
+  let modal = document.getElementById('print-photo-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'print-photo-modal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.85);z-index:99999;display:flex;align-items:center;justify-content:center;padding:1rem;';
+    modal.onclick = (e) => { if (e.target === modal) modal.style.display = 'none'; };
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML =
+    '<div style="background:#ffffff;border-radius:16px;max-width:680px;width:100%;padding:1.25rem;box-shadow:0 20px 50px rgba(0,0,0,0.4);text-align:center;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">' +
+        '<strong style="color:#0f172a;font-size:0.95rem;">' + escapeHtml(title) + '</strong>' +
+        '<button type="button" onclick="document.getElementById(\'print-photo-modal\').style.display=\'none\'" style="background:#e2e8f0;border:none;border-radius:8px;padding:0.3rem 0.7rem;font-weight:700;cursor:pointer;">✕ Close</button>' +
+      '</div>' +
+      '<div style="background:#f8fafc;border-radius:12px;padding:0.75rem;margin-bottom:0.9rem;max-height:70vh;overflow:auto;">' +
+        '<img src="' + escapeHtml(imgUrl) + '" referrerpolicy="no-referrer" style="max-width:100%;max-height:64vh;object-fit:contain;border-radius:8px;" />' +
+      '</div>' +
+      '<button type="button" onclick="window.print()" class="whatsapp-order-btn" style="width:100%;padding:0.65rem;font-size:0.95rem;">🖨 Print Photo Now</button>' +
+    '</div>';
+  modal.style.display = 'flex';
+}
 function toggleSinglePrintPhoto(key, checked) {
   if (checked) selectedPrintPhotoKeys.add(key);
   else selectedPrintPhotoKeys.delete(key);
