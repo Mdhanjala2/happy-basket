@@ -2844,3 +2844,37 @@ input[type="file"]::-webkit-file-upload-button:hover {
     padding: 0.8rem 0.75rem;
   }
 }
+/* WhatsApp-style circular progress ring on Printout Submit Button */
+.wa-progress-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+}
+
+.wa-ring {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: conic-gradient(#ffffff calc(var(--pct, 0) * 1%), rgba(255, 255, 255, 0.25) 0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex-shrink: 0;
+  transition: background 0.2s linear;
+}
+
+.wa-ring::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #16a34a;
+}
+
+.wa-ring-pct {
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
