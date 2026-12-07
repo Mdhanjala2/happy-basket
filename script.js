@@ -255,7 +255,7 @@ async function flushUnsentOrders() {
       try {
         const res = await fetch(GOOGLE_SHEET_URL, {
           method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'newOrder', order: order })
+          body: JSON.stringify({ action: 'newOrder', order: order, printFiles: order._printFiles || [] })
         });
         data = await res.json();
       } catch (err) {
@@ -317,15 +317,17 @@ function showOnlyShop() {
   document.getElementById('customer-dashboard').style.display = 'none';
   document.getElementById('admin-pos-page').style.display = 'none';
   document.getElementById('order-history-page').style.display = 'none';
+  const photosPage = document.getElementById('print-photos-page');
+  if (photosPage) photosPage.style.display = 'none';
   document.getElementById('nav-print-btn')?.classList.remove('active-page');
   document.getElementById('nav-rewards-btn')?.classList.remove('active-page');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function openPageView(pageId) {
-  if ((pageId === 'admin-pos-page' || pageId === 'order-history-page') && !isAdmin) return;
+  if ((pageId === 'admin-pos-page' || pageId === 'order-history-page' || pageId === 'print-photos-page') && !isAdmin) return;
 
-  if (isAdmin && (pageId === 'admin-pos-page' || pageId === 'order-history-page')) {
+  if (isAdmin && (pageId === 'admin-pos-page' || pageId === 'order-history-page' || pageId === 'print-photos-page')) {
     document.getElementById('owner-panel').style.display = 'none';
   }
 
@@ -334,6 +336,8 @@ function openPageView(pageId) {
   document.getElementById('customer-dashboard').style.display = 'none';
   document.getElementById('admin-pos-page').style.display = 'none';
   document.getElementById('order-history-page').style.display = 'none';
+  const photosPage = document.getElementById('print-photos-page');
+  if (photosPage) photosPage.style.display = 'none';
 
   document.getElementById('nav-print-btn')?.classList.remove('active-page');
   document.getElementById('nav-rewards-btn')?.classList.remove('active-page');
@@ -352,12 +356,15 @@ function openPageView(pageId) {
     renderOrderHistory();
     syncFromGoogleSheets();
   }
+  if (pageId === 'print-photos-page') {
+    renderPrintPhotosGallery();
+    syncFromGoogleSheets();
+  }
   if (pageId === 'admin-pos-page') {
     populatePosCatalogDropdown();
     syncFromGoogleSheets();
   }
 }
-
 async function adminLogin() {
   if (isAdmin) {
     isAdmin = false;
@@ -367,6 +374,7 @@ async function adminLogin() {
     document.getElementById('header-add-btn').style.display = 'none';
     document.getElementById('header-pos-btn').style.display = 'none';
     document.getElementById('header-history-btn').style.display = 'none';
+    document.getElementById('header-photos-btn').style.display = 'none';
     purgeCachedCustomerRecords();
     showOnlyShop();
     alert('Logged out of Admin Mode.');
@@ -393,6 +401,7 @@ async function adminLogin() {
       document.getElementById('header-add-btn').style.display = 'inline-block';
       document.getElementById('header-pos-btn').style.display = 'inline-block';
       document.getElementById('header-history-btn').style.display = 'inline-block';
+      document.getElementById('header-photos-btn').style.display = 'inline-block';
       applyStoreTimings();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       renderProducts(currentCategory);
@@ -1912,7 +1921,20 @@ function updateAdminPhotoPreview() {
 }
 
 
-function sendPrintOrder() {
+function fileToBase64Obj(file) {
+  return new Promise((resolve, reject) => {
+    if (file.size > 5 * 1024 * 1024) {
+      reject(new Error('File "' + file.name + '" is over 5MB. Please send large files directly in WhatsApp.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, dataUrl: reader.result });
+    reader.onerror = () => reject(new Error('Could not read ' + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function sendPrintOrder() {
   const name = document.getElementById('print-cust-name').value.trim();
   const phone = document.getElementById('print-cust-phone').value.trim();
   if (name.length < 2 || !isValidIndianMobile(phone)) {
@@ -1927,16 +1949,33 @@ function sendPrintOrder() {
   const copies = Number(document.getElementById('print-copies').value) || 1;
   const notes = document.getElementById('print-notes').value.trim();
 
-  const saved = saveOrderToHistory('Printout', name, phone, [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }], 0, false, 0, 0);
+  let encodedFiles = [];
+  if (files.length > 0) {
+    try {
+      encodedFiles = await Promise.all(files.slice(0, 5).map(fileToBase64Obj));
+    } catch (err) {
+      alert(err.message);
+      return;
+    }
+  }
 
-  let msg = "Hello Happy Basket! 🖨️\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
+  const saved = saveOrderToHistory('Printout', name, phone, [{ name: color + ' ' + size + ' (' + sides + ')', qty: copies, price: 0 }], 0, false, 0, 0);
+  if (encodedFiles.length > 0) {
+    const queued = unsentOrders.find(o => o.billNo === saved.billNo);
+    if (queued) {
+      queued._printFiles = encodedFiles;
+      localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
+      flushUnsentOrders();
+    }
+  }
+
+  let msg = "Hello Happy Basket!\n*NEW PRINT REQUEST*\n*Order Ref:* " + saved.billNo + " | *Pickup PIN:* " + saved.pin + "\n*Name:* " + name + "\n*Mobile:* " + phone + "\n*Color:* " + color + "\n*Size:* " + size + "\n*Sides:* " + sides + "\n*Copies:* " + copies + "\n";
   msg += files.length > 0 ? "*Files (" + files.length + "):* " + files.map(f => f.name).join(', ') + "\n" : "*Files:* Sending in chat\n";
   if (notes) msg += "*Notes:* " + notes + "\n";
 
-  alert("Opening WhatsApp! Your Pickup PIN is " + saved.pin + ". Remember to tap the 📎 Attach icon inside WhatsApp to send your files.");
-  window.location.href = 'https://wa.me/' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
+  alert("Opening WhatsApp! Your Pickup PIN is " + saved.pin + ".");
+  window.location.href = 'https://wa.me' + SHOP_WHATSAPP + '?text=' + encodeURIComponent(msg);
 }
-
 renderProducts('all');
 applyStoreTimings();
 syncFromGoogleSheets();
