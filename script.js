@@ -55,7 +55,9 @@ let logoTapTimer = null;
 let pendingDeleteBillNos = JSON.parse(localStorage.getItem('happyBasketPendingDeletes')) || [];
 let lastSyncAt = 0;
 let lastSyncWasAdmin = false;
-const SYNC_MIN_INTERVAL_MS = 8000;
+const SYNC_MIN_INTERVAL_MS = 3000;
+let syncInFlight = null;
+let adminSyncTimer = null;
 let productSaveSeq = 0;
 let productSavesPending = 0;
 let productsDirty = false;
@@ -248,28 +250,51 @@ function pushNewCustomerOrderToSheet(orderObj) {
 
 async function flushUnsentOrders() {
   if (!GOOGLE_SHEET_URL || flushingOrders || unsentOrders.length === 0) return;
+
   flushingOrders = true;
   try {
     for (const order of unsentOrders.slice()) {
       let data;
+
       try {
         const res = await fetch(GOOGLE_SHEET_URL, {
-          method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'newOrder', order: order, printFiles: order._printFiles || [] })
+          method: 'POST',
+          keepalive: true,
+          cache: 'no-store',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'newOrder',
+            order,
+            printFiles: order._printFiles || []
+          })
         });
         data = await res.json();
       } catch (err) {
         break;
       }
-      if (data && data.retry) break;
+
+      if (!data || data.retry) break;
+      if (data.status !== 'saved' && data.status !== 'duplicate') break;
+
       unsentOrders = unsentOrders.filter(o => o.billNo !== order.billNo);
       localStorage.setItem(UNSENT_ORDERS_KEY, JSON.stringify(unsentOrders));
+
+      if (Array.isArray(data.printFiles)) {
+        const localOrder = orderHistory.find(o => o.billNo === order.billNo);
+        if (localOrder) {
+          localOrder.printFiles = data.printFiles;
+          localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+
+          if (document.getElementById('print-photos-page')?.style.display === 'block') {
+            renderPrintPhotosGallery();
+          }
+        }
+      }
     }
   } finally {
     flushingOrders = false;
   }
 }
-
 async function syncAdminStateToGoogleSheets() {
   if (!GOOGLE_SHEET_URL || !isAdmin || !sessionAdminKey) return;
   const sentDeletes = pendingDeleteBillNos.slice();
@@ -1524,38 +1549,63 @@ function generateManualPosBill() {
   populateReceiptModal(saved);
 }
 
-function saveOrderToHistory(type, customerName, customerPhone, itemsArray, totalAmount, isVerifiedPaid, ptsEarned, ptsRedeemed,printFiles = []) {
+function saveOrderToHistory(
+  type,
+  customerName,
+  customerPhone,
+  itemsArray,
+  totalAmount,
+  isVerifiedPaid,
+  ptsEarned,
+  ptsRedeemed,
+  printFiles = []
+) {
   const billNo = '#HB-' + secureRandomToken(8);
   const pickupPin = secureRandomDigits(6);
   const now = new Date();
-  const dateStr = now.toLocaleDateString('en-IN') + ' ' + now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  const dateStr =
+    now.toLocaleDateString('en-IN') +
+    ' ' +
+    now.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit'
+    });
 
   const record = {
-    billNo: billNo,
+    billNo,
     pin: pickupPin,
     date: dateStr,
-    type: type,
+    type,
     customer: customerName,
     phone: customerPhone,
     verified: Boolean(isVerifiedPaid),
     pointsEarned: Number(ptsEarned) || 0,
     pointsRedeemed: Number(ptsRedeemed) || 0,
-    items: itemsArray.map(i => ({ name: i.name, qty: i.qty, price: i.price })),
-    total: Number(totalAmount) || 0
+    items: itemsArray.map(i => ({
+      name: i.name,
+      qty: i.qty,
+      price: i.price
+    })),
+    total: Number(totalAmount) || 0,
+    printFiles: []
   };
 
   orderHistory.unshift(record);
   localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
 
-  if (isAdmin && sessionAdminKey) {
+  if (Array.isArray(printFiles) && printFiles.length > 0) {
+    pushNewCustomerOrderToSheet({
+      ...record,
+      _printFiles: printFiles
+    });
+  } else if (isAdmin && sessionAdminKey) {
     syncAdminStateToGoogleSheets();
   } else {
-     pushNewCustomerOrderToSheet({ ...record, _printFiles: printFiles });
+    pushNewCustomerOrderToSheet(record);
   }
 
   return record;
 }
-
 function verifyAndMarkPaid(billNo) {
   if (!isAdmin) return;
   const order = orderHistory.find(o => o.billNo === billNo);
@@ -2032,26 +2082,35 @@ let selectedPrintPhotoKeys = new Set();
 
 function getAllCustomerPrintPhotos() {
   const list = [];
+
   orderHistory.forEach(order => {
-    if (Array.isArray(order.printFiles)) {
-      order.printFiles.forEach((file, idx) => {
-        if (file && file.url) {
-          list.push({
-            key: order.billNo + '::' + (file.id || idx),
-            billNo: order.billNo,
-            customer: order.customer,
-            date: order.date,
-            fileId: file.id || '',
-            name: file.name || ('File ' + (idx + 1)),
-            url: file.url
-          });
-        }
+    if (!Array.isArray(order.printFiles)) return;
+
+    order.printFiles.forEach((file, idx) => {
+      if (!file) return;
+
+      const fileId = String(file.id || '');
+      const fileUrl = String(file.url || '');
+
+      if (!fileId && !fileUrl) return;
+
+      list.push({
+        key: order.billNo + '::' + (fileId || idx),
+        billNo: order.billNo,
+        customer: order.customer,
+        date: order.date,
+        fileId,
+        name: file.name || ('File ' + (idx + 1)),
+        url: fileUrl || (
+          'https://' + 'drive.google' + '.com/uc?export=view&id=' +
+          encodeURIComponent(fileId)
+        )
       });
-    }
+    });
   });
+
   return list;
 }
-
 function renderPrintPhotosGallery() {
   const grid = document.getElementById('print-photos-grid');
   if (!grid) return;
@@ -2068,8 +2127,11 @@ function renderPrintPhotosGallery() {
     const isChecked = selectedPrintPhotoKeys.has(item.key);
     const isPdf = /\.pdf$/i.test(item.name);
     const safeKey = escapeHtml(item.key);
-    const thumbUrl = item.fileId
-      ? ('https://' + 'drive.google' + '.com/thumbnail?id=' + encodeURIComponent(item.fileId) + '&sz=w600')
+        const thumbUrl = item.fileId
+      ? 'https://' + 'drive.google' + '.com/thumbnail?id=' +
+        encodeURIComponent(item.fileId) +
+        '&sz=w1000&t=' +
+        Date.now()
       : item.url;
 
     const previewHtml = isPdf
