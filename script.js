@@ -187,6 +187,7 @@ async function syncFromGoogleSheets(onComplete, options = {}) {
       }
       if (needsLegacyMigration) syncAdminStateToGoogleSheets();
       if (document.getElementById('order-history-page')?.style.display === 'block') renderOrderHistory();
+           if (document.getElementById('print-photos-page')?.style.display === 'block') renderPrintPhotosGallery();
       if (document.getElementById('admin-pos-page')?.style.display === 'block') checkPosCustomerPoints();
     }
 
@@ -381,10 +382,11 @@ function openPageView(pageId) {
     renderOrderHistory();
     syncFromGoogleSheets();
   }
-  if (pageId === 'print-photos-page') {
+    if (pageId === 'print-photos-page') {
     renderPrintPhotosGallery();
-    syncFromGoogleSheets();
+    syncFromGoogleSheets(() => renderPrintPhotosGallery(), { force: true });
   }
+
   if (pageId === 'admin-pos-page') {
     populatePosCatalogDropdown();
     syncFromGoogleSheets();
