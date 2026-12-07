@@ -1426,21 +1426,36 @@ function renderPosItems() {
     list.appendChild(row);
   });
 
+  const discountPct = Math.max(0, Number(document.getElementById('pos-discount-percent')?.value) || 0);
+  const pctDiscountRupees = discountPct > 0 ? Math.round((subtotal * discountPct) / 100) : 0;
+  const pctRow = document.getElementById('pos-percent-discount-row');
+  if (pctRow) {
+    if (discountPct > 0 && pctDiscountRupees > 0) {
+      pctRow.style.display = 'flex';
+      document.getElementById('pos-percent-discount-label').innerText = 'Discount (' + discountPct + '% Off):';
+      document.getElementById('pos-percent-discount-val').innerText = '- ₹' + pctDiscountRupees;
+    } else {
+      pctRow.style.display = 'none';
+    }
+  }
+
+  const afterPctSubtotal = Math.max(0, subtotal - pctDiscountRupees);
+
   const phone = document.getElementById('pos-cust-phone').value.trim();
   const availPts = isValidIndianMobile(phone) ? getCustomerAccount(phone).available : 0;
-  const redeemablePts = redeemablePointsFor(availPts, subtotal);
+  const redeemablePts = redeemablePointsFor(availPts, afterPctSubtotal);
   const redeemableRupees = pointsToRupees(redeemablePts);
 
   document.getElementById('pos-redeemable-pts').innerText = redeemablePts;
   document.getElementById('pos-redeemable-val').innerText = redeemableRupees;
 
   const redeemChecked = document.getElementById('pos-redeem-toggle').checked;
-  const discount = redeemChecked ? redeemableRupees : 0;
-  const netTotal = Math.max(0, subtotal - discount);
+  const pointsDiscount = redeemChecked ? redeemableRupees : 0;
+  const netTotal = Math.max(0, afterPctSubtotal - pointsDiscount);
   const newPoints = calculateEarnedPoints(netTotal);
 
   document.getElementById('pos-subtotal').innerText = '₹' + subtotal;
-  document.getElementById('pos-discount-val').innerText = '- ₹' + discount;
+  document.getElementById('pos-discount-val').innerText = '- ₹' + pointsDiscount;
   document.getElementById('pos-net-total').innerText = '₹' + netTotal;
   document.getElementById('pos-points-earned').innerText = netTotal >= MIN_BILL_FOR_POINTS
     ? '+' + newPoints + ' Pts'
@@ -1462,11 +1477,15 @@ function generateManualPosBill() {
   }
 
   const subtotal = posItems.reduce((s, i) => s + i.price * i.qty, 0);
+  const discountPct = Math.max(0, Number(document.getElementById('pos-discount-percent')?.value) || 0);
+  const pctDiscountRupees = discountPct > 0 ? Math.round((subtotal * discountPct) / 100) : 0;
+  const afterPctSubtotal = Math.max(0, subtotal - pctDiscountRupees);
+
   const availPts = isValidIndianMobile(phone) ? getCustomerAccount(phone).available : 0;
   const redeemChecked = document.getElementById('pos-redeem-toggle').checked;
-  const pointsRedeemed = redeemChecked ? redeemablePointsFor(availPts, subtotal) : 0;
+  const pointsRedeemed = redeemChecked ? redeemablePointsFor(availPts, afterPctSubtotal) : 0;
   const discountRupees = pointsToRupees(pointsRedeemed);
-  const netTotal = Math.max(0, subtotal - discountRupees);
+  const netTotal = Math.max(0, afterPctSubtotal - discountRupees);
   const pointsEarned = isValidIndianMobile(phone) ? calculateEarnedPoints(netTotal) : 0;
 
   if (isValidIndianMobile(phone)) {
@@ -1474,12 +1493,20 @@ function generateManualPosBill() {
   }
 
   const saved = saveOrderToHistory('Counter POS Bill', name, phone || 'Walk-in', posItems, netTotal, true, pointsEarned, pointsRedeemed);
+  if (discountPct > 0 && pctDiscountRupees > 0) {
+    saved.discountPercent = discountPct;
+    saved.discountAmount = pctDiscountRupees;
+    saved.subtotal = subtotal;
+    localStorage.setItem('happyBasketOrders', JSON.stringify(orderHistory));
+  }
 
   posItems = [];
   posPriceManuallyEdited = false;
   document.getElementById('pos-cust-name').value = '';
   document.getElementById('pos-cust-phone').value = '';
   document.getElementById('pos-redeem-toggle').checked = false;
+  const discSelect = document.getElementById('pos-discount-percent');
+  if (discSelect) discSelect.value = '0';
   const hintEl = document.getElementById('pos-match-hint');
   if (hintEl) hintEl.innerText = '';
   checkPosCustomerPoints();
@@ -1700,6 +1727,13 @@ function populateReceiptModal(order) {
     tr.innerHTML = '<td>' + escapeHtml(item.name) + '</td><td>' + item.qty + '</td><td>₹' + item.price + '</td><td>₹' + sub + '</td>';
     tbody.appendChild(tr);
   });
+  if (Number(order.discountPercent) > 0 && Number(order.discountAmount) > 0) {
+    const discTr = document.createElement('tr');
+    discTr.innerHTML =
+      '<td colspan="3" style="text-align:right; color:#15803d; font-weight:700;">Discount (' + Number(order.discountPercent) + '% Off)</td>' +
+      '<td style="color:#15803d; font-weight:700;">- ₹' + Number(order.discountAmount) + '</td>';
+    tbody.appendChild(discTr);
+  }
 
   document.getElementById('rec-grand-total').innerText = '₹' + order.total;
   document.getElementById('receipt-modal').style.display = 'flex';
